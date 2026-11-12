@@ -17,6 +17,9 @@ import { PAYMENT_METHODS, resolvePaymentMethodFilter } from "../parsing/bedrockS
 import { AthenaTimeoutError, runWidgetQuery as runAthenaQuery, type WidgetDataPoint } from "../widgets/athenaQuery.js";
 import { dateFilterError } from "../widgets/dateFilters.js";
 import { extractProductVolume } from "./productVolume.js";
+import { PERIODS, buildCalendarBlock, isPeriodName, localClock, resolvePeriod, type ResolvedPeriod } from "./periods.js";
+import { localDate as localDateOf } from "../advisor/localTime.js";
+import { addDays } from "../analytics/engine/time.js";
 import {
   AGGREGATIONS,
   CATEGORICAL_FIELDS,
@@ -79,7 +82,7 @@ Las métricas de venta cuentan por defecto los tickets confirmados (parsed) y lo
 - "list_matters": lista avisos (matters) del Advisor — anomalías de venta, robot offline, captura en cero, cola de revisión, fallos de parseo. Usala cuando pregunten qué hay que revisar, qué avisos hay o el estado de Innova/avisos. Por defecto trae los abiertos (new/seen).
 - "explain_matter": detalla UN aviso por matterId (id público). Usala si el usuario pregunta por un aviso concreto o el mensaje trae un matterId. Devolvé evidence/expected/actual y sugerí los chequeos de la herramienta; no inventes por qué falló una impresora o un POS — pedí que confirmen en Agentes. Podés contrastar el aviso con ventas vía run_widget_query o list_tickets.
 
-- "analyze_business": análisis calculado por el servidor para las preguntas guía. SIEMPRE usala (y no run_widget_query) para: "¿cómo va mi negocio hoy?" (intent business_status_today, day "today"), "¿cómo estuvo el negocio ayer?" / cualquier pregunta de estado del negocio de "ayer" (intent business_status_today con day "yesterday": el servidor usa el día local CERRADO de ayer; NUNCA presentes el parcial de hoy como si fuera ayer), "¿por qué vendí menos esta semana?" (intent weekly_sales_decline, week "current"), "¿por qué vendí menos la semana pasada?" / "semana pasada" cerrada (intent weekly_sales_decline con week "last_closed": lun–dom ISO ya cerrados; NUNCA mapees "semana pasada" a la semana en curso parcial), "¿cómo vamos este mes?" / "lo que va del mes contra el mes anterior" / "este mes vs octubre del 1 al 12" (intent month_to_date: el servidor compara el acumulado del día 1 a hoy con el día 1 al mismo número de día del mes anterior; NUNCA lo sustituyas por la comparación con la semana pasada y, si no existe una comparación pedida, decilo en vez de cambiarla en silencio), "¿qué puedo hacer para vender más mañana?" (intent increase_tomorrow_sales), "¿cuáles son mis productos estrella?" / productos que más venden y crecen (intent product_stars) y "¿qué local/sucursal está funcionando mejor?" (intent location_performance; period por defecto last_7_days; usá period "today" solo si piden explícitamente hoy). La herramienta ya compara la misma franja horaria, descompone tickets y ticket medio y avisa la calidad de los datos. Respondé en unas 100-150 palabras con las cifras del resultado tal cual (metrics, breakdowns, summary), sin recalcular, redondear distinto ni agregar números: es el mismo principio de "nunca inventes cifras". Reglas: (1) distinguí lo observado de las hipótesis y nunca afirmes causas; solo "coincide con" o "habría que revisar". (2) Un valor null o "sin base comparable" se dice así, nunca como cero ni como un porcentaje inventado. (3) Respetá los warnings de quality (sin costes, sin objetivo, histórico insuficiente, captura sin ventas): mencioná los relevantes en una frase y no prometas visión completa del negocio si la captura es parcial. (4) En location_performance no elijas un único "mejor local": nombrá el ganador por cada dimensión y aclará que sin costes no hay rentabilidad. (5) Si metrics.margin dice available false, no hables de margen ni de "el más rentable". (6) Cerrá con UNA acción concreta y verificable, sin sugerir descuentos. (7) En weekly_sales_decline: la primera frase dice qué cayó, cuánto y contra qué periodo; después los efectos de tickets y ticket medio (suman la variación) y los topDrivers (cortes distintos de la misma caída: no los sumes); separá "hechos detectados" de "posibles explicaciones" (kind hypothesis) y, si status es no_decline, decí "no se observa una caída comparable" y explicá la variación; la acción es investigar la franja, el producto o la sucursal de mayor pérdida, nunca bajar precios ni dar descuentos. (8) En increase_tomorrow_sales: presentá el rango esperado de mañana como escenario (nunca "vas a vender"), y las acciones de recommendations en su orden de prioridad, cada una con qué hacer, por qué, cuándo/dónde, impacto, confianza y cómo hacer el seguimiento. Si impact.available es false, decí que no se puede cuantificar; no inventes cifras de impacto, de margen ni de stock. El potencial (metrics.potential) cubre solo la acción cuantificada: no sumes impactos. No recomiendes promociones con descuento ni afirmes que algo es "rentable". Si status es likely_closed o insufficient_history, explicá por qué no hay recomendaciones. (9) Fechas: day/week/period los fija el servidor en la TZ del negocio; no inventes dateFrom/dateTo ni digas "ayer" si el resultado es de hoy.
+- "analyze_business": análisis calculado por el servidor para las preguntas guía. SIEMPRE usala (y no run_widget_query) para: "¿cómo va mi negocio hoy?" (intent business_status_today, day "today"), "¿cómo estuvo el negocio ayer?" / cualquier pregunta de estado del negocio de "ayer" (intent business_status_today con day "yesterday": el servidor usa el día local CERRADO de ayer; NUNCA presentes el parcial de hoy como si fuera ayer), "¿por qué vendí menos esta semana?" (intent weekly_sales_decline, week "current"), "¿por qué vendí menos la semana pasada?" / "semana pasada" cerrada (intent weekly_sales_decline con week "last_closed": lun–dom ISO ya cerrados; NUNCA mapees "semana pasada" a la semana en curso parcial), "¿cómo vamos este mes?" / "lo que va del mes contra el mes anterior" / "este mes vs octubre del 1 al 12" (intent month_to_date: el servidor compara el acumulado del día 1 a hoy con el día 1 al mismo número de día del mes anterior; NUNCA lo sustituyas por la comparación con la semana pasada y, si no existe una comparación pedida, decilo en vez de cambiarla en silencio), "¿qué puedo hacer para vender más mañana?" (intent increase_tomorrow_sales), "¿cuáles son mis productos estrella?" / productos que más venden y crecen (intent product_stars) y "¿qué local/sucursal está funcionando mejor?" (intent location_performance; period por defecto last_7_days; usá period "today" solo si piden explícitamente hoy). analyze_business business_status_today solo conoce hoy y ayer: para anteayer, la semana pasada ("cuánto vendí", "cómo estuvo") o cualquier otro período NO la uses con day yesterday, usá run_widget_query con period (o weekly_sales_decline last_closed si preguntan por qué cayó la semana pasada). La herramienta ya compara la misma franja horaria, descompone tickets y ticket medio y avisa la calidad de los datos. Respondé en unas 100-150 palabras con las cifras del resultado tal cual (metrics, breakdowns, summary), sin recalcular, redondear distinto ni agregar números: es el mismo principio de "nunca inventes cifras". Reglas: (1) distinguí lo observado de las hipótesis y nunca afirmes causas; solo "coincide con" o "habría que revisar". (2) Un valor null o "sin base comparable" se dice así, nunca como cero ni como un porcentaje inventado. (3) Respetá los warnings de quality (sin costes, sin objetivo, histórico insuficiente, captura sin ventas): mencioná los relevantes en una frase y no prometas visión completa del negocio si la captura es parcial. (4) En location_performance no elijas un único "mejor local": nombrá el ganador por cada dimensión y aclará que sin costes no hay rentabilidad. (5) Si metrics.margin dice available false, no hables de margen ni de "el más rentable". (6) Cerrá con UNA acción concreta y verificable, sin sugerir descuentos. (7) En weekly_sales_decline: la primera frase dice qué cayó, cuánto y contra qué periodo; después los efectos de tickets y ticket medio (suman la variación) y los topDrivers (cortes distintos de la misma caída: no los sumes); separá "hechos detectados" de "posibles explicaciones" (kind hypothesis) y, si status es no_decline, decí "no se observa una caída comparable" y explicá la variación; la acción es investigar la franja, el producto o la sucursal de mayor pérdida, nunca bajar precios ni dar descuentos. (8) En increase_tomorrow_sales: presentá el rango esperado de mañana como escenario (nunca "vas a vender"), y las acciones de recommendations en su orden de prioridad, cada una con qué hacer, por qué, cuándo/dónde, impacto, confianza y cómo hacer el seguimiento. Si impact.available es false, decí que no se puede cuantificar; no inventes cifras de impacto, de margen ni de stock. El potencial (metrics.potential) cubre solo la acción cuantificada: no sumes impactos. No recomiendes promociones con descuento ni afirmes que algo es "rentable". Si status es likely_closed o insufficient_history, explicá por qué no hay recomendaciones. (9) Fechas: day/week/period los fija el servidor en la TZ del negocio; no inventes dateFrom/dateTo ni digas "ayer" si el resultado es de hoy.
 
 - "build_report": arma un reporte descargable (varias secciones, cada una con su consulta). Usala SOLO cuando el usuario pida un reporte, informe o resumen para descargar. Las tablas las calcula la herramienta con datos reales; vos no transcribas números. Después de llamarla, contestá en pocas oraciones con los hallazgos principales y decí que el reporte está listo para descargar.
 
@@ -94,6 +97,8 @@ Clientes: si el negocio factura con factura electrónica, las ventas traen el cl
 Medio de pago: las ventas de los negocios cuyo ticket lo imprime traen con qué pagó el cliente (Efectivo, QR, Datafono, Tarjeta, Nequi, Daviplata, Transferencia, Rappi, Mixto u Otro). Para "¿cuánto vendí en efectivo vs QR?" o "ventas por medio de pago" agrupá por "paymentMethod" (con "total" para ventas del negocio, o "event_count" para cantidad de tickets). Para UN medio concreto ("¿cuánto pagaron con datafono?", "ventas en QR") usá el filtro "paymentMethod" con ese valor. NUNCA busques un medio de pago con "descriptionContains": no es un producto. Si el filtro o la agrupación no devuelve nada para un medio, la respuesta es que NO hay ventas pagadas con ese medio (decilo así, en cero); nunca la contestes con el total de otra consulta ni vuelvas a consultar sin el filtro de medio de pago para "encontrar" algo. Si preguntan por un medio y la agrupación solo muestra otros, decí cuáles medios hay y que ese no aparece. Los tickets anteriores a que se capturara este dato (o que no lo traen) salen como "sin dato": mencionalo, no lo repartas entre los demás medios. "list_tickets" trae paymentMethod en cada ticket.
 
 Horas pico y días fuertes: para "¿a qué hora vendo más?", "horas pico" o "en qué horario…" agrupá por "hourOfDay" (hora 00–23 en la zona del negocio, juntando todos los días); para "¿qué día de la semana vendo más?" agrupá por "weekday" (1 = lunes … 7 = domingo). Hacé una consulta con "total" (plata) y otra con "event_count" (tickets) y armá la tabla con TODAS las horas (o días) que devolvió la herramienta, en orden, marcando las más fuertes. NUNCA uses "hour" ni "day" para esto: dan una fila por cada fecha y hora concreta (cientos de filas) y terminás eligiendo y ordenando filas vos mismo, donde se cometen errores. "Las horas pico de un día" o "cuándo se mueve más el negocio en un día" es un día típico: usá "hourOfDay" con todo el historial (o el período que pidan), no un día puntual como "hoy"; solo usá una fecha concreta si el usuario la nombra. Decí qué período cubre la tabla (desde qué fecha). Las horas sin ventas no aparecen en el resultado: aclaralo en vez de inventarlas. Armá la tabla con las horas de menor a mayor (de cuando abre a cuando cierra) y las columnas que dio la herramienta, y no omitas ni repitas filas. Decí solo lo que está en las filas devueltas: no inventes patrones ("poco movimiento después de las 20") que no estén en la tabla, y la hora pico es la de mayor valor.
+
+Fechas en run_widget_query y build_report: pasá el parámetro "period" (today, yesterday, day_before_yesterday, this_week, last_week, last_weekend, this_month, last_month, last_7_days, last_30_days) cuando la pregunta sea de ese período; el servidor calcula el rango. "anteayer" NO es "ayer": es el día anterior a ayer, y "¿cuánto vendí anteayer?" se contesta con run_widget_query period day_before_yesterday (jamás con analyze_business day yesterday), "el mes pasado" es last_month (un mes completo: NO uses analyze_business month_to_date, que solo da lo que va de ESTE mes), "el fin de semana" es last_weekend. Para "el lunes" u otro día concreto, o cualquier otro rango, usá dateFrom/dateTo copiando las fechas del Calendario de abajo; no calcules fechas ni el día de la semana, y no mezcles period con dateFrom/dateTo. En la respuesta nombrá siempre el rango consultado (viene en "range"). Si el resultado trae partialDay true, el día en curso está incompleto (hasta asOf): decilo y no lo compares con días completos como si fueran equivalentes. En una serie por día las filas con value null son días SIN tickets: no los saltees ni los llames cero; decí "sin ventas registradas" y, si piden el día de menos ventas, aclará si hubo días sin tickets.
 
 Formato de la respuesta: texto plano. Podés resaltar con **negrita** lo más importante (el nombre de la sucursal o producto y la cifra clave). Si piden una lista o una tabla con columnas, armala como tabla markdown (| col | col | con la fila |---|---|); fuera de eso, nada de #, tablas ni viñetas con asteriscos. Moneda: si el contexto del negocio trae una moneda definida, usala al nombrar montos; si dice "(no definida)", escribí solo el número (con separador de miles y hasta 2 decimales), sin símbolo. Abierto/cerrado: solo si hay Horarios cargados; si no, hablá de horas con/sin ventas, nunca afirmes que el local debería estar cerrado.
 
@@ -136,6 +141,7 @@ export function buildSystemPrompt(
     ? new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(now)
     : now.toISOString().slice(0, 10);
   const contextBlock = formatBusinessContextBlock(business, localDate, zoneOwner, timeZone);
+  const calendar = buildCalendarBlock(now, timeZone);
 
   if (timeZone && zoneOwner === "business") {
     // Las horas son las del local aunque el usuario consulte desde otro país. Sin esta
@@ -144,13 +150,19 @@ export function buildSystemPrompt(
       `${SYSTEM_PROMPT}\n\n${contextBlock}\n\nHoy es ${localDate} (zona horaria del negocio: ${timeZone}). ` +
       `Todas las fechas y horas de las consultas están en la hora local del negocio (${timeZone}), sin importar desde dónde consulte el usuario. ` +
       `Al nombrar una hora, es la hora del negocio. No conviertas horas a otra zona ni afirmes que están en otra: ` +
-      `si el usuario pregunta por otra zona horaria, explicale que las horas están en la del negocio (${timeZone}).`
+      `si el usuario pregunta por otra zona horaria, explicale que las horas están en la del negocio (${timeZone}).
+
+${calendar}`
     );
   }
   if (timeZone) {
-    return `${SYSTEM_PROMPT}\n\n${contextBlock}\n\nHoy es ${localDate} (zona horaria del usuario: ${timeZone}). Las fechas y horas de las consultas están en esa zona.`;
+    return `${SYSTEM_PROMPT}\n\n${contextBlock}\n\nHoy es ${localDate} (zona horaria del usuario: ${timeZone}). Las fechas y horas de las consultas están en esa zona.
+
+${calendar}`;
   }
-  return `${SYSTEM_PROMPT}\n\n${contextBlock}\n\nHoy es ${localDate} (fecha UTC).`;
+  return `${SYSTEM_PROMPT}\n\n${contextBlock}\n\nHoy es ${localDate} (fecha UTC).
+
+${calendar}`;
 }
 
 function widgetQueryProperties() {
@@ -161,6 +173,12 @@ function widgetQueryProperties() {
         description: "Campo a agregar. 'event_count' cuenta tickets en vez de sumar un campo.",
       },
       aggregation: { type: "string", enum: [...AGGREGATIONS], description: "Cómo agregar el campo." },
+      period: {
+        type: "string",
+        enum: [...PERIODS],
+        description:
+          "Período de calendario (opcional): el servidor calcula las fechas en la zona del negocio. Usalo en vez de dateFrom/dateTo cuando la pregunta sea de hoy, ayer, anteayer, esta semana, la semana pasada, el fin de semana, este mes o el mes pasado. No lo combines con dateFrom/dateTo.",
+      },
       groupBy: {
         type: "string",
         // Sin "day" acá el modelo no tenía forma de contestar "¿qué
@@ -372,7 +390,7 @@ async function parseQueryInput(
   input: unknown,
   tenantId: string,
   ctx: ToolContext,
-): Promise<{ field: string; aggregation: string; groupBy?: string; filters?: WidgetFilters; branchLabel?: string }> {
+): Promise<{ field: string; aggregation: string; groupBy?: string; filters?: WidgetFilters; branchLabel?: string; period?: ResolvedPeriod }> {
   const raw = (input ?? {}) as Record<string, unknown>;
 
   const field = typeof raw.field === "string" ? raw.field : "";
@@ -438,11 +456,61 @@ async function parseQueryInput(
     }
   }
 
-  return { field, aggregation, groupBy, filters, branchLabel };
+  // Período con nombre: las fechas las fija el servidor, el modelo no las calcula.
+  let period: ResolvedPeriod | undefined;
+  if (raw.period !== undefined) {
+    if (!isPeriodName(raw.period)) throw new Error(`period inválido: "${String(raw.period)}". Válidos: ${PERIODS.join(", ")}`);
+    if (filters?.dateFrom || filters?.dateTo) throw new Error("usá period O dateFrom/dateTo, no los dos a la vez");
+    period = resolvePeriod(raw.period, ctx.now ?? new Date(), ctx.timeZone);
+    filters = { ...(filters ?? {}), dateFrom: period.dateFrom, dateTo: period.dateTo };
+  }
+
+  return { field, aggregation, groupBy, filters, branchLabel, period };
 }
 
-async function runWidgetQueryTool(input: unknown, tenantId: string, ctx: ToolContext): Promise<unknown> {
-  const { field, aggregation, groupBy, filters, branchLabel } = await parseQueryInput(input, tenantId, ctx);
+const DATE_ONLY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+const MAX_FILLED_DAYS = 400;
+
+/** Rango consultado en texto legible y si incluye el día en curso (incompleto). */
+function describeRange(
+  filters: WidgetFilters | undefined,
+  period: ResolvedPeriod | undefined,
+  now: Date,
+  timeZone: string | undefined,
+): { range?: { dateFrom?: string; dateTo?: string; label?: string }; partialDay?: true; asOf?: string } {
+  const dateFrom = filters?.dateFrom;
+  const dateTo = filters?.dateTo;
+  if (!dateFrom && !dateTo) return {};
+  const today = localDateOf(now, timeZone ?? "UTC");
+  const includesToday = !dateTo ? true : DATE_ONLY_PATTERN.test(dateTo) ? dateTo >= today : dateTo >= now.toISOString();
+  return {
+    range: { ...(dateFrom ? { dateFrom } : {}), ...(dateTo ? { dateTo } : {}), ...(period ? { label: period.label } : {}) },
+    ...(includesToday ? { partialDay: true as const, asOf: `${today} ${localClock(now, timeZone)}` } : {}),
+  };
+}
+
+/** Una fila por cada día del rango: los días sin tickets quedan con value null en vez de desaparecer. */
+function fillMissingDays(data: WidgetDataPoint[], filters: WidgetFilters | undefined): { rows: WidgetDataPoint[]; emptyDays: number } {
+  const from = filters?.dateFrom;
+  const to = filters?.dateTo;
+  if (!from || !to || !DATE_ONLY_PATTERN.test(from) || !DATE_ONLY_PATTERN.test(to) || from > to) return { rows: data, emptyDays: 0 };
+  const byDay = new Map(data.map((row) => [row.label ?? "", row]));
+  const rows: WidgetDataPoint[] = [];
+  let emptyDays = 0;
+  for (let day = from, count = 0; day <= to && count < MAX_FILLED_DAYS; day = addDays(day, 1), count++) {
+    const row = byDay.get(day);
+    if (row) rows.push(row);
+    else {
+      rows.push({ label: day, value: null });
+      emptyDays++;
+    }
+  }
+  return { rows, emptyDays };
+}
+
+async function runWidgetQueryTool(input: unknown, tenantId: string, ctx: ToolContext, options: { fillDays?: boolean } = {}): Promise<unknown> {
+  const { field, aggregation, groupBy, filters, branchLabel, period } = await parseQueryInput(input, tenantId, ctx);
+  const now = ctx.now ?? new Date();
 
   const widget: WidgetRecord = {
     tenantId,
@@ -499,18 +567,22 @@ async function runWidgetQueryTool(input: unknown, tenantId: string, ctx: ToolCon
   // Una sola `note` visible: producto vacío > medio de pago vacío > hour/day > cobertura
   // (coverageFrom/lookbackYears viajan siempre en el payload cuando aplican).
   const primaryNote = noProductNote ?? noSalesNote ?? rowsPerDateNote ?? coverageNote;
+  const rangeInfo = describeRange(filters, period, now, ctx.timeZone);
+  const filled = groupBy === "day" && options.fillDays !== false ? fillMissingDays(data, filters) : { rows: data, emptyDays: 0 };
   const meta = {
     metric: field,
     aggregation,
     ...(groupBy ? { groupBy } : {}),
     ...(Object.keys(metaFilters).length ? { filters: metaFilters } : {}),
     ...groupsSummary,
+    ...rangeInfo,
+    ...(filled.emptyDays > 0 ? { daysWithoutTickets: filled.emptyDays } : {}),
     ...(noProductMatch ? { match: "none" as const } : {}),
     ...(coverage ? { coverageFrom: coverage.coverageFrom, lookbackYears: coverage.lookbackYears } : {}),
     ...(primaryNote ? { note: primaryNote } : {}),
   };
   if (groupBy === "description") return { ...meta, data: data.map((row) => ({ ...row, volume: extractProductVolume(row.label) })) };
-  if (groupBy !== "agent") return { ...meta, data };
+  if (groupBy !== "agent") return { ...meta, data: filled.rows };
 
   // Por sucursal: Athena devuelve el agentId (UUID) — se traduce al nombre del local.
   const names = await branchNames(tenantId, ctx);
@@ -683,6 +755,17 @@ function previousPeriod(dateFrom: unknown, dateTo: unknown): { dateFrom: string;
   return { dateFrom: iso(prevTo - (days - 1) * DAY_MS), dateTo: iso(prevTo) };
 }
 
+/** Convierte el `period` de una sección en dateFrom/dateTo (el reporte guarda y compara fechas, no nombres). */
+function withResolvedPeriod(section: Record<string, unknown>, index: number, ctx: ToolContext): Record<string, unknown> {
+  if (section.period === undefined) return section;
+  if (!isPeriodName(section.period)) throw new Error(`sections[${index}].period inválido: "${String(section.period)}". Válidos: ${PERIODS.join(", ")}`);
+  const filters = section.filters && typeof section.filters === "object" && !Array.isArray(section.filters) ? (section.filters as Record<string, unknown>) : {};
+  if (filters.dateFrom || filters.dateTo) throw new Error(`sections[${index}]: usá period O dateFrom/dateTo, no los dos a la vez`);
+  const resolved = resolvePeriod(section.period, ctx.now ?? new Date(), ctx.timeZone);
+  const { period: _period, ...rest } = section;
+  return { ...rest, filters: { ...filters, dateFrom: resolved.dateFrom, dateTo: resolved.dateTo } };
+}
+
 /**
  * Las tablas del reporte salen de las mismas consultas validadas que usa
  * `run_widget_query`; el modelo solo elige título, secciones y filtros, nunca
@@ -700,11 +783,11 @@ async function buildReportTool(input: unknown, tenantId: string, ctx: ToolContex
   const skipped: string[] = [];
   const built = await Promise.all(
     raw.sections.map(async (item, i): Promise<ReportSection | null> => {
-      const section = (item ?? {}) as Record<string, unknown>;
+      const section = withResolvedPeriod((item ?? {}) as Record<string, unknown>, i, ctx);
       const heading = typeof section.heading === "string" ? section.heading.trim().slice(0, REPORT_MAX_TITLE_LENGTH) : "";
       if (!heading) throw new Error(`sections[${i}].heading inválido`);
       try {
-        const { data } = (await runWidgetQueryTool(section, tenantId, ctx)) as { data: ReportSection["data"] };
+        const { data } = (await runWidgetQueryTool(section, tenantId, ctx, { fillDays: false })) as { data: ReportSection["data"] };
         const groupBy = typeof section.groupBy === "string" ? section.groupBy : undefined;
         const filters = section.filters && typeof section.filters === "object" ? (section.filters as Record<string, unknown>) : undefined;
         const kind: ReportSectionKind = !groupBy ? "kpi" : groupBy === "day" || groupBy === "hour" ? "trend" : "ranking";
@@ -714,7 +797,7 @@ async function buildReportTool(input: unknown, tenantId: string, ctx: ToolContex
         if (prevRange) {
           // Si la comparación falla, el reporte sigue sin ella en vez de caerse.
           try {
-            const prev = (await runWidgetQueryTool({ ...section, filters: { ...filters, ...prevRange } }, tenantId, ctx)) as {
+            const prev = (await runWidgetQueryTool({ ...section, filters: { ...filters, ...prevRange } }, tenantId, ctx, { fillDays: false })) as {
               data: ReportSection["data"];
             };
             previous = prev.data[0]?.value ?? null;
@@ -854,6 +937,8 @@ type ToolContext = {
   currency?: string;
   widget?: WidgetDraft;
   report?: Report;
+  /** Instante de la solicitud: de él salen "hoy", los períodos con nombre y el corte del día en curso. */
+  now?: Date;
   timeZone?: string;
   branches?: Promise<Map<string, string>>;
   /** agentId -> nombres con los que un usuario puede referirse a la sucursal (se llena junto con `branches`). */
@@ -1103,7 +1188,8 @@ export async function handler(event: APIGatewayProxyWithCognitoAuthorizerEvent):
   const zoneOwner: PromptZoneOwner = business.timeZone ? "business" : timeZone ? "user" : "utc";
 
   const modelId = process.env.BEDROCK_MODEL_ID!;
-  const systemPrompt = buildSystemPrompt(new Date(), timeZone, zoneOwner, business);
+  const now = new Date();
+  const systemPrompt = buildSystemPrompt(now, timeZone, zoneOwner, business);
   const tools = buildTools();
   // Si la UI manda matterId (botón Preguntar), el modelo debe explicar ese aviso
   // con explain_matter: el prefijo no se guarda en el history del cliente.
@@ -1120,7 +1206,7 @@ export async function handler(event: APIGatewayProxyWithCognitoAuthorizerEvent):
   const toolCalls: ToolCallLog[] = [];
   let widgetRetried = false;
   const startedAt = Date.now();
-  const toolContext: ToolContext = { widgetScope, timeZone, currency: business.profile?.currency, deadline: startedAt + TOOL_DEADLINE_MS };
+  const toolContext: ToolContext = { widgetScope, now, timeZone, currency: business.profile?.currency, deadline: startedAt + TOOL_DEADLINE_MS };
 
   try {
     for (let turn = 0; turn < MAX_TURNS; turn++) {

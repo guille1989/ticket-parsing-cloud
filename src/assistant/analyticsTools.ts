@@ -37,7 +37,7 @@ export function analyticsToolSpec(): Tool {
         "'business_status_today' (¿cómo va mi negocio hoy/ayer? ventas, tickets y ticket medio; day=today hasta la hora actual o day=yesterday = día local cerrado completo, contra el mismo día de la semana), " +
         "'increase_tomorrow_sales' (¿qué puedo hacer para vender más mañana? pronóstico por día de la semana y hasta 3 acciones con evidencia, rango de impacto, confianza y seguimiento), " +
         "'weekly_sales_decline' (¿por qué vendí menos esta semana / la semana pasada? week=current = semana en curso contra la anterior hasta el mismo día y hora; week=last_closed = semana ISO lun–dom cerrada contra la anterior cerrada), " +
-        "'month_to_date' (lo que va del mes contra el mes anterior: acumulado del día 1 a hoy contra el día 1 al mismo número de día del mes anterior, mismo corte horario; usalo para 'ventas del mes vs mes pasado', 'este mes contra octubre', 'cómo vamos en el mes'), " +
+        "'month_to_date' (SOLO lo que va del mes en curso; no sirve para 'el mes pasado' completo ni meses anteriores: para eso run_widget_query con period last_month. Lo que va del mes contra el mes anterior: acumulado del día 1 a hoy contra el día 1 al mismo número de día del mes anterior, mismo corte horario; usalo para 'ventas del mes vs mes pasado', 'este mes contra octubre', 'cómo vamos en el mes'), " +
         "'product_stars' (productos estrella: ranking por ingresos, unidades y crecimiento, 30 días completos contra los 30 anteriores) y " +
         "'location_performance' (qué sucursal funciona mejor: un ganador por dimensión; por defecto últimos 7 días cerrados). " +
         "Usala SIEMPRE para esas preguntas en vez de armar los cálculos con run_widget_query. Devuelve un 'summary' ya redactado y los datos: respondé con esas cifras tal cual, sin recalcular ni inventar.",
@@ -54,7 +54,7 @@ export function analyticsToolSpec(): Tool {
               type: "string",
               enum: BUSINESS_DAYS,
               description:
-                "Solo para business_status_today: 'today' (parcial hasta el corte, por defecto) o 'yesterday' (día local cerrado completo). Las fechas las calcula el servidor en la TZ del negocio. Usá yesterday si preguntan por ayer.",
+                "Solo para business_status_today: 'today' (parcial hasta el corte, por defecto) o 'yesterday' (día local cerrado completo). Las fechas las calcula el servidor en la TZ del negocio. Usá yesterday si preguntan por ayer. NUNCA lo uses para anteayer, la semana pasada ni otro día: para eso run_widget_query con period.",
             },
             week: {
               type: "string",

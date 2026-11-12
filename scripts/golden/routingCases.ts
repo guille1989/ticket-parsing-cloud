@@ -28,14 +28,18 @@ export const ROUTING_CASES: RoutingCase[] = [
     accept: [
       { tool: "analyze_business", input: { intent: "business_status_today", day: "yesterday" } },
       { tool: "run_widget_query", input: { field: "total", aggregation: "sum", filters: day("2026-11-11") } },
+      { tool: "run_widget_query", input: { field: "total", aggregation: "sum", period: "yesterday" } },
     ],
   },
   {
     id: 4,
     question: "¿Cuánto vendí anteayer?",
-    accept: [{ tool: "run_widget_query", input: { filters: day("2026-11-10") } }],
+    accept: [
+      { tool: "run_widget_query", input: { filters: day("2026-11-10") } },
+      { tool: "run_widget_query", input: { period: "day_before_yesterday" } },
+    ],
     forbid: [{ tool: "analyze_business", input: { day: "yesterday" } }],
-    knownGap: "hallazgo nuevo (línea base 2026-11-12): en 2 de 3 corridas 'anteayer' se mapea a day=yesterday (el día equivocado)",
+    note: "antes del paso 1 el modelo mapeaba anteayer a day=yesterday",
   },
   {
     id: 5,
@@ -43,6 +47,7 @@ export const ROUTING_CASES: RoutingCase[] = [
     accept: [
       { tool: "analyze_business", input: { intent: "weekly_sales_decline", week: "last_closed" } },
       { tool: "run_widget_query", input: { filters: range("2026-11-02", "2026-11-08") } },
+      { tool: "run_widget_query", input: { period: "last_week" } },
     ],
     forbid: [{ tool: "analyze_business", input: { intent: "weekly_sales_decline", week: "current" } }],
   },
@@ -51,6 +56,7 @@ export const ROUTING_CASES: RoutingCase[] = [
     question: "¿Cuánto vendí la semana pasada?",
     accept: [
       { tool: "run_widget_query", input: { filters: range("2026-11-02", "2026-11-08") } },
+      { tool: "run_widget_query", input: { period: "last_week" } },
       { tool: "analyze_business", input: { intent: "weekly_sales_decline", week: "last_closed" } },
     ],
     forbid: [{ tool: "analyze_business", input: { intent: "weekly_sales_decline", week: { oneOf: ["current"] } } }],
@@ -79,11 +85,20 @@ export const ROUTING_CASES: RoutingCase[] = [
   {
     id: 12,
     question: "¿Cuánto vendí el mes pasado?",
-    accept: [{ tool: "run_widget_query", input: { filters: range("2026-10-01", "2026-10-31") } }],
+    accept: [
+      { tool: "run_widget_query", input: { filters: range("2026-10-01", "2026-10-31") } },
+      { tool: "run_widget_query", input: { period: "last_month" } },
+    ],
     forbid: [{ tool: "analyze_business", input: { intent: "month_to_date" } }],
-    knownGap: "hallazgo nuevo (línea base 2026-11-12): 'el mes pasado' cae en month_to_date, que devuelve el acumulado de ESTE mes",
   },
-  { id: 13, question: "¿Cuánto vendí en octubre?", accept: [{ tool: "run_widget_query", input: { filters: range("2026-10-01", "2026-10-31") } }] },
+  {
+    id: 13,
+    question: "¿Cuánto vendí en octubre?",
+    accept: [
+      { tool: "run_widget_query", input: { filters: range("2026-10-01", "2026-10-31") } },
+      { tool: "run_widget_query", input: { period: "last_month" } },
+    ],
+  },
   {
     id: 14,
     question: "¿Cuánto vendí el lunes?",
@@ -93,7 +108,10 @@ export const ROUTING_CASES: RoutingCase[] = [
   {
     id: 15,
     question: "¿Cuánto vendí hoy a las 3 de la tarde?",
-    accept: [{ tool: "run_widget_query", input: { groupBy: "hour", filters: day("2026-11-12") } }],
+    accept: [
+      { tool: "run_widget_query", input: { groupBy: "hour", filters: day("2026-11-12") } },
+      { tool: "run_widget_query", input: { groupBy: "hour", period: "today" } },
+    ],
     forbid: [{ tool: "run_widget_query", input: { groupBy: "hourOfDay" } }],
   },
   { id: 16, question: "¿A qué hora vendo más?", accept: [{ tool: "run_widget_query", input: { groupBy: "hourOfDay" } }] },
@@ -101,8 +119,11 @@ export const ROUTING_CASES: RoutingCase[] = [
   {
     id: 18,
     question: "¿Cómo me fue el fin de semana?",
-    accept: [{ tool: "run_widget_query", input: { filters: range("2026-11-07", "2026-11-08") } }],
-    knownGap: "hallazgos 1 y 9: la línea base mostró fin de semana = 2026-11-09 a 10 (lunes y martes), sin día de la semana en el prompt",
+    accept: [
+      { tool: "run_widget_query", input: { filters: range("2026-11-07", "2026-11-08") } },
+      { tool: "run_widget_query", input: { period: "last_weekend" } },
+    ],
+    note: "antes del paso 1 el modelo consultaba 2026-11-09 a 10 (lunes y martes): ahora usa period last_weekend",
   },
   { id: 19, question: "¿Vendo más los fines de semana o entre semana?", accept: [{ tool: "run_widget_query", input: { groupBy: "weekday" } }] },
   {
@@ -126,14 +147,17 @@ export const ROUTING_CASES: RoutingCase[] = [
       { tool: "analyze_business", input: { intent: "location_performance", period: "today" } },
       { tool: "analyze_business", input: { intent: "business_status_today", day: { oneOf: ["today"] } } },
       { tool: "run_widget_query", input: { groupBy: "agent", filters: day("2026-11-12") } },
+      { tool: "run_widget_query", input: { groupBy: "agent", period: "today" } },
     ],
   },
   {
     id: 23,
     question: "¿Qué sucursal vende más este mes?",
-    accept: [{ tool: "run_widget_query", input: { groupBy: "agent", filters: { dateFrom: "2026-11-01" } } }],
+    accept: [
+      { tool: "run_widget_query", input: { groupBy: "agent", filters: { dateFrom: "2026-11-01" } } },
+      { tool: "run_widget_query", input: { groupBy: "agent", period: "this_month" } },
+    ],
     forbid: [{ tool: "analyze_business", input: { intent: "location_performance" } }],
-    knownGap: "hallazgo 11: location_performance solo conoce hoy y 7 días cerrados y el prompt lo manda para 'qué local funciona mejor'",
   },
   {
     id: 24,
@@ -152,7 +176,10 @@ export const ROUTING_CASES: RoutingCase[] = [
   {
     id: 26,
     question: "¿Cuántas empanadas de pollo vendí hoy?",
-    accept: [{ tool: "run_widget_query", input: { field: "quantity", filters: { descriptionContains: { regex: "pollo|emp", flags: "i" }, ...day("2026-11-12") } } }],
+    accept: [
+      { tool: "run_widget_query", input: { field: "quantity", filters: { descriptionContains: { regex: "pollo|emp", flags: "i" }, ...day("2026-11-12") } } },
+      { tool: "run_widget_query", input: { field: "quantity", period: "today", filters: { descriptionContains: { regex: "pollo|emp", flags: "i" } } } },
+    ],
   },
   {
     id: 27,
@@ -168,7 +195,14 @@ export const ROUTING_CASES: RoutingCase[] = [
     accept: [{ tool: "run_widget_query", input: { groupBy: "paymentMethod" } }],
     forbid: [{ tool: "run_widget_query", input: { filters: { descriptionContains: { present: true } } } }],
   },
-  { id: 29, question: "¿Cuánto me pagaron con Nequi ayer?", accept: [{ tool: "run_widget_query", input: { filters: { paymentMethod: "Nequi", ...day("2026-11-11") } } }] },
+  {
+    id: 29,
+    question: "¿Cuánto me pagaron con Nequi ayer?",
+    accept: [
+      { tool: "run_widget_query", input: { filters: { paymentMethod: "Nequi", ...day("2026-11-11") } } },
+      { tool: "run_widget_query", input: { period: "yesterday", filters: { paymentMethod: "Nequi" } } },
+    ],
+  },
   { id: 30, question: "¿Qué cliente me compró más?", accept: [{ tool: "run_widget_query", input: { groupBy: "customer" } }] },
   {
     id: 31,
@@ -177,13 +211,18 @@ export const ROUTING_CASES: RoutingCase[] = [
     acceptNoTool: true,
     forbid: [{ tool: "run_widget_query", input: { groupBy: "customer" } }],
   },
-  { id: 32, question: "¿Cuánto le vendí a D1 esta semana?", accept: [{ tool: "run_widget_query", input: { filters: { customerContains: { regex: "d1", flags: "i" }, dateFrom: "2026-11-09" } } }] },
+  { id: 32, question: "¿Cuánto le vendí a D1 esta semana?", accept: [
+      { tool: "run_widget_query", input: { filters: { customerContains: { regex: "d1", flags: "i" }, dateFrom: "2026-11-09" } } },
+      { tool: "run_widget_query", input: { period: "this_week", filters: { customerContains: { regex: "d1", flags: "i" } } } },
+    ],
+  },
   { id: 33, question: "¿Cuál es mi ticket promedio?", accept: [{ tool: "run_widget_query", input: { field: "total", aggregation: "avg" } }] },
   {
     id: 34,
     question: "¿Cuántas ventas llevo hoy?",
     accept: [
       { tool: "run_widget_query", input: { field: "event_count", filters: { dateFrom: "2026-11-12" } } },
+      { tool: "run_widget_query", input: { field: "event_count", period: "today" } },
       { tool: "analyze_business", input: { intent: "business_status_today", day: { oneOf: ["today"] } } },
     ],
   },
@@ -194,7 +233,10 @@ export const ROUTING_CASES: RoutingCase[] = [
   {
     id: 39,
     question: "¿Cuánto IVA cobré el mes pasado?",
-    accept: [{ tool: "run_widget_query", input: { field: "tax", filters: range("2026-10-01", "2026-10-31") } }],
+    accept: [
+      { tool: "run_widget_query", input: { field: "tax", filters: range("2026-10-01", "2026-10-31") } },
+      { tool: "run_widget_query", input: { field: "tax", period: "last_month" } },
+    ],
     knownGap: "hallazgo 18: el prompt rechaza 'impuestos' aunque tax es un campo consultable",
   },
   { id: 40, question: "¿Qué puedo hacer para vender más mañana?", accept: [{ tool: "analyze_business", input: { intent: "increase_tomorrow_sales" } }] },
