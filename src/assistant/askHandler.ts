@@ -119,14 +119,14 @@ Puede haber preguntas anteriores de la misma conversación antes de la actual �
 
 Si una herramienta devuelve un error, no adivines por qué falló ni le atribuyas la causa a los datos del negocio (por ejemplo al estado de los tickets). Si el error dice que un parámetro es inválido, corregilo y probá de nuevo. Si es otro tipo de error, decile al usuario que hubo un problema técnico al consultar los datos y que pruebe de nuevo en un rato, y ofrecé lo que sí hayas podido consultar.`;
 
-type PromptZoneOwner = "business" | "user" | "utc";
+export type PromptZoneOwner ="business" | "user" | "utc";
 
 /**
  * El modelo no sabe qué día es: sin esto, "ventas de octubre" terminaba en
  * "¿octubre de qué año?" (2026-10-16). UTC, igual que el agrupado por "day".
  * P0 también inyecta ficha mínima del negocio (nombre, zona, sucursales).
  */
-function buildSystemPrompt(
+export function buildSystemPrompt(
   now: Date,
   timeZone: string | undefined,
   zoneOwner: PromptZoneOwner,
@@ -203,7 +203,7 @@ function widgetQueryProperties() {
   };
 }
 
-function buildTools(): Tool[] {
+export function buildTools(): Tool[] {
   const queryProperties = widgetQueryProperties();
   return [
     {
