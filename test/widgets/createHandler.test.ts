@@ -120,6 +120,27 @@ test("crea un widget de línea con agrupación temporal diaria", async () => {
   expect(body.groupBy).toBe("day");
 });
 
+test("crea una tabla de ventas por día (groupBy temporal)", async () => {
+  const result = await handler(
+    eventWith({ name: "Facturación día a día", visualization: "table", metric: { field: "total", aggregation: "sum" }, groupBy: "day" }),
+  );
+  expect(result.statusCode).toBe(201);
+  const body = JSON.parse(result.body);
+  expect(body.visualization).toBe("table");
+  expect(body.groupBy).toBe("day");
+});
+
+test("crea una tabla agrupada por categoría y rechaza una tabla sin groupBy", async () => {
+  const ok = await handler(
+    eventWith({ name: "Por sucursal", visualization: "table", metric: { field: "total", aggregation: "sum" }, groupBy: "agent" }),
+  );
+  expect(ok.statusCode).toBe(201);
+  const bad = await handler(
+    eventWith({ name: "X", visualization: "table", metric: { field: "total", aggregation: "sum" } }),
+  );
+  expect(bad.statusCode).toBe(400);
+});
+
 test("rechaza una línea agrupada por una categoría", async () => {
   const result = await handler(
     eventWith({ name: "X", visualization: "line", metric: { field: "total", aggregation: "sum" }, groupBy: "port" }),

@@ -271,7 +271,7 @@ export interface ActivationCodeRecord {
   activatingUntil?: number;
 }
 
-export type WidgetVisualization = "kpi" | "bar" | "line" | "donut";
+export type WidgetVisualization = "kpi" | "bar" | "line" | "donut" | "table";
 export type WidgetAggregation = "sum" | "avg" | "max" | "min" | "count";
 
 export interface WidgetMetric {

@@ -12,7 +12,7 @@ import type { WidgetAggregation, WidgetFilters, WidgetMetric, WidgetRecord, Widg
 import { AGGREGATIONS, CATEGORICAL_FIELDS, TEMPORAL_FIELDS, isItemLevelGroupBy, isTicketLevelField, isValidAggregation, isValidGroupByField, isValidMetricField } from "./fields.js";
 import { dateFilterError } from "./dateFilters.js";
 
-const VISUALIZATIONS: WidgetVisualization[] = ["kpi", "bar", "line", "donut"];
+const VISUALIZATIONS: WidgetVisualization[] = ["kpi", "bar", "line", "donut", "table"];
 // Coincide con TicketStatus — no se reexporta desde acá para no acoplar
 // este validador al tipo interno de otro módulo por algo tan chico.
 const STATUSES = ["pending", "parsed", "needs_review", "failed"];
@@ -69,8 +69,8 @@ export function validateBody(body: unknown): Validation {
     if (visualization === "line" && !TEMPORAL_FIELDS.includes(b.groupBy as never)) {
       return { ok: false, error: `un widget line necesita groupBy temporal: ${TEMPORAL_FIELDS.join(", ")}` };
     }
-    if (visualization !== "line" && TEMPORAL_FIELDS.includes(b.groupBy as never)) {
-      return { ok: false, error: "groupBy temporal solo está disponible para widgets line" };
+    if (visualization !== "line" && visualization !== "table" && TEMPORAL_FIELDS.includes(b.groupBy as never)) {
+      return { ok: false, error: "groupBy temporal solo está disponible para widgets line o table" };
     }
     // total/discount/tip son del ticket, no del ítem — no hay forma
     // correcta de repartirlos entre las descripciones de un mismo ticket.
