@@ -1,4 +1,4 @@
-import { dateFilterError, isValidDateFilter, normalizeDateFilter } from "../../src/widgets/dateFilters";
+import { calendarDaysInRange, dateFilterError, isValidDateFilter, normalizeDateFilter } from "../../src/widgets/dateFilters";
 import { buildWidgetQuery } from "../../src/widgets/queryBuilder";
 import type { WidgetRecord } from "../../src/shared/types";
 
@@ -42,4 +42,12 @@ test("UTC conserva las particiones exactas y timestamp con offset usa su año UT
 test("la última barrera rechaza fechas inválidas e intervalos invertidos guardados o producidos por el agente", () => {
   expect(() => buildWidgetQuery({ ...widget, filters: { dateTo: "2026-02-31" } })).toThrow(/dateTo inválida/);
   expect(() => buildWidgetQuery({ ...widget, filters: { dateFrom: "2026-10-20", dateTo: "2026-10-19" } })).toThrow(/posterior/);
+});
+
+test("calendarDaysInRange cuenta ambos extremos y solo acepta días completos", () => {
+  expect(calendarDaysInRange({ dateFrom: "2026-10-01", dateTo: "2026-10-31" })).toBe(31);
+  expect(calendarDaysInRange({ dateFrom: "2026-11-13", dateTo: "2026-11-13" })).toBe(1);
+  expect(calendarDaysInRange({ dateFrom: "2024-02-01", dateTo: "2024-02-29" })).toBe(29);
+  expect(calendarDaysInRange({ dateFrom: "2026-10-01" })).toBeUndefined();
+  expect(calendarDaysInRange({ dateFrom: "2026-10-01T00:00:00Z", dateTo: "2026-10-31T00:00:00Z" })).toBeUndefined();
 });

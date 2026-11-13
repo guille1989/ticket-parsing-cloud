@@ -272,7 +272,8 @@ export interface ActivationCodeRecord {
 }
 
 export type WidgetVisualization = "kpi" | "bar" | "line" | "donut" | "table";
-export type WidgetAggregation = "sum" | "avg" | "max" | "min" | "count";
+/** "daily_avg" = suma del rango ÷ días del rango; solo en widgets KPI (ver `widgets/fields.ts`). */
+export type WidgetAggregation = "sum" | "avg" | "max" | "min" | "count" | "daily_avg";
 
 export interface WidgetMetric {
   /** Un campo numérico de `widgets/fields.ts`, o el pseudo-campo "event_count". */

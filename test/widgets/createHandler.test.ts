@@ -16,7 +16,7 @@ jest.mock("../../src/shared/dynamo", () => {
   return { ...actual, ddb: { send: (...args: unknown[]) => mockDdbSend(...args) }, WIDGETS_TABLE: "TestWidgets" };
 });
 
-import { handler } from "../../src/widgets/createHandler";
+import { handler, validateBody } from "../../src/widgets/createHandler";
 
 function eventWith(body: unknown, tenantId = "t1"): APIGatewayProxyWithCognitoAuthorizerEvent {
   return {
@@ -336,5 +336,20 @@ describe("vista propia por persona", () => {
   test("el resto del negocio crea widgets compartidos, sin userId", async () => {
     const result = await handler(withSub("alguien-mas"));
     expect(JSON.parse(result.body).userId).toBeUndefined();
+  });
+});
+
+describe("agregación daily_avg", () => {
+  const base = { name: "Promedio de ventas", metric: { field: "total", aggregation: "daily_avg" } };
+
+  test("se acepta en un KPI", () => {
+    expect(validateBody({ ...base, visualization: "kpi" })).toMatchObject({ ok: true });
+  });
+
+  test("se rechaza en gráficas agrupadas", () => {
+    expect(validateBody({ ...base, visualization: "bar", groupBy: "agent" })).toEqual({
+      ok: false,
+      error: expect.stringContaining("solo está disponible para widgets kpi"),
+    });
   });
 });

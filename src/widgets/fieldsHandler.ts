@@ -2,7 +2,7 @@ import type { APIGatewayProxyResult, APIGatewayProxyWithCognitoAuthorizerEvent }
 
 import { resolveActiveTenantIdFromEvent } from "../shared/auth.js";
 import { jsonResponse } from "../shared/http.js";
-import { AGGREGATIONS, CATEGORICAL_FIELDS, EVENT_COUNT_FIELD, NUMERIC_FIELDS } from "./fields.js";
+import { CATEGORICAL_FIELDS, EVENT_COUNT_FIELD, NUMERIC_FIELDS, WIDGET_AGGREGATIONS } from "./fields.js";
 
 /**
  * Le dice al armador de widgets del frontend qué campos/agregaciones puede
@@ -18,6 +18,6 @@ export async function handler(event: APIGatewayProxyWithCognitoAuthorizerEvent):
   return jsonResponse(200, {
     numericFields: [...NUMERIC_FIELDS, EVENT_COUNT_FIELD],
     categoricalFields: CATEGORICAL_FIELDS,
-    aggregations: AGGREGATIONS,
+    aggregations: WIDGET_AGGREGATIONS,
   });
 }

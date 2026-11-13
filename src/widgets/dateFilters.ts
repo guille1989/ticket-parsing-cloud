@@ -32,6 +32,18 @@ export function normalizeDateFilter(value: string): string {
   return new Date(zoned).toISOString();
 }
 
+/**
+ * Días de calendario que cubre un rango YYYY-MM-DD (ambos extremos incluidos):
+ * del 1 al 31 de octubre son 31. Con un extremo faltante o con instantes
+ * ISO-8601 no hay un conteo de días limpio y devuelve `undefined`.
+ */
+export function calendarDaysInRange(range: DateFilters): number | undefined {
+  const { dateFrom, dateTo } = range;
+  if (!dateFrom || !dateTo || !isDateOnly(dateFrom) || !isDateOnly(dateTo)) return undefined;
+  const days = (Date.parse(`${dateTo}T00:00:00.000Z`) - Date.parse(`${dateFrom}T00:00:00.000Z`)) / 86_400_000 + 1;
+  return Number.isInteger(days) && days >= 1 ? days : undefined;
+}
+
 /** Se comparte entre creación, consulta y herramientas del asistente. */
 export function dateFilterError(range: DateFilters, dateOnly = false): string | undefined {
   for (const key of ["dateFrom", "dateTo"] as const) {

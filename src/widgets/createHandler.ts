@@ -9,7 +9,7 @@ import { ddb, WIDGETS_TABLE, widgetKey } from "../shared/dynamo.js";
 import { jsonResponse } from "../shared/http.js";
 import { userViewFor } from "../shared/userView.js";
 import type { WidgetAggregation, WidgetFilters, WidgetMetric, WidgetRecord, WidgetVisualization } from "../shared/types.js";
-import { AGGREGATIONS, CATEGORICAL_FIELDS, TEMPORAL_FIELDS, isItemLevelGroupBy, isTicketLevelField, isValidAggregation, isValidGroupByField, isValidMetricField } from "./fields.js";
+import { CATEGORICAL_FIELDS, DAILY_AVG_AGGREGATION, TEMPORAL_FIELDS, WIDGET_AGGREGATIONS, isItemLevelGroupBy, isTicketLevelField, isValidGroupByField, isValidMetricField, isValidWidgetAggregation } from "./fields.js";
 import { dateFilterError } from "./dateFilters.js";
 
 const VISUALIZATIONS: WidgetVisualization[] = ["kpi", "bar", "line", "donut", "table"];
@@ -44,6 +44,12 @@ export function validateBody(body: unknown): Validation {
   const parsedMetric = parseMetric(b.metric, "metric");
   if ("error" in parsedMetric) return { ok: false, error: parsedMetric.error };
   const metric = parsedMetric;
+
+  // El promedio diario es un número solo: dividir cada barra/punto por los
+  // días de todo el rango no tendría sentido.
+  if (metric.aggregation === DAILY_AVG_AGGREGATION && visualization !== "kpi") {
+    return { ok: false, error: `la agregación ${DAILY_AVG_AGGREGATION} solo está disponible para widgets kpi` };
+  }
 
   let secondaryMetric: WidgetMetric | undefined;
   if (b.secondaryMetric !== undefined) {
@@ -147,8 +153,8 @@ function parseMetric(input: unknown, label: string): WidgetMetric | { error: str
   if (typeof m.field !== "string" || !isValidMetricField(m.field)) {
     return { error: `${label}.field inválido` };
   }
-  if (typeof m.aggregation !== "string" || !isValidAggregation(m.aggregation)) {
-    return { error: `${label}.aggregation inválida, se esperaba una de: ${AGGREGATIONS.join(", ")}` };
+  if (typeof m.aggregation !== "string" || !isValidWidgetAggregation(m.aggregation)) {
+    return { error: `${label}.aggregation inválida, se esperaba una de: ${WIDGET_AGGREGATIONS.join(", ")}` };
   }
   return { field: m.field, aggregation: m.aggregation as WidgetAggregation };
 }

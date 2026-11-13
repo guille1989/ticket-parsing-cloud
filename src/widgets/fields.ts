@@ -66,6 +66,18 @@ export type GroupByField = CategoricalField | TemporalField;
 export const AGGREGATIONS = ["sum", "avg", "max", "min", "count"] as const;
 export type Aggregation = (typeof AGGREGATIONS)[number];
 
+/**
+ * "Promedio diario": suma del rango ÷ días del rango. No es una agregación de
+ * SQL: `dataHandler` pide la suma a Athena y divide. Solo la guarda un widget
+ * KPI; `buildWidgetQuery` y el asistente siguen usando `AGGREGATIONS`.
+ */
+export const DAILY_AVG_AGGREGATION = "daily_avg";
+export const WIDGET_AGGREGATIONS = [...AGGREGATIONS, DAILY_AVG_AGGREGATION] as const;
+
+export function isValidWidgetAggregation(aggregation: string): boolean {
+  return (WIDGET_AGGREGATIONS as readonly string[]).includes(aggregation);
+}
+
 // Nombre de campo "de negocio" (camelCase, el que ve el usuario) → columna
 // real en la tabla de Athena (todo en minúsculas — ver el esquema en
 // ticket-parsing-cloud-stack.ts).

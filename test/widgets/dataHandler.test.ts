@@ -198,3 +198,63 @@ describe("vista propia por persona", () => {
     expect((await handler(withSub("own-user"))).statusCode).toBe(404);
   });
 });
+
+describe("promedio diario (suma ÷ días del rango)", () => {
+  const dailyWidget = { ...validWidget, visualization: "kpi", metric: { field: "total", aggregation: "daily_avg" }, groupBy: undefined };
+
+  function mockWidget(widget: Record<string, unknown>) {
+    mockDdbSend.mockImplementation(async (command: { input: { TableName: string } }) =>
+      command.input.TableName === "TestWidgets" ? { Item: widget } : { Item: { tenantId: "t1" } },
+    );
+  }
+
+  test("divide la suma entre los días de calendario del rango (octubre = 31)", async () => {
+    mockWidget(dailyWidget);
+    mockRunWidgetQuery.mockResolvedValue([{ value: 3100 }]);
+
+    const result = await handler(eventWith("w1", { dateFrom: "2026-10-01", dateTo: "2026-10-31" }));
+
+    expect(result.statusCode).toBe(200);
+    expect(JSON.parse(result.body).data).toEqual([{ value: 100 }]);
+    // Pide una suma a Athena y no hace la consulta de días: el rango ya los da.
+    expect(mockRunWidgetQuery).toHaveBeenCalledTimes(1);
+    expect(mockRunWidgetQuery.mock.calls[0][0]).toContain("SUM(");
+  });
+
+  test("un solo día (período Hoy) no divide", async () => {
+    mockWidget(dailyWidget);
+    mockRunWidgetQuery.mockResolvedValue([{ value: 500 }]);
+
+    const result = await handler(eventWith("w1", { dateFrom: "2026-11-13", dateTo: "2026-11-13" }));
+
+    expect(JSON.parse(result.body).data).toEqual([{ value: 500 }]);
+  });
+
+  test("sin rango (período Todo) divide entre los días de la primera a la última venta", async () => {
+    mockWidget(dailyWidget);
+    mockRunWidgetQuery.mockImplementation(async (sql: string) => (sql.includes("date_diff") ? [{ value: 10 }] : [{ value: 1000 }]));
+
+    const result = await handler(eventWith("w1"));
+
+    expect(JSON.parse(result.body).data).toEqual([{ value: 100 }]);
+    expect(mockRunWidgetQuery).toHaveBeenCalledTimes(2);
+  });
+
+  test("sin ventas queda sin dato, no en 0", async () => {
+    mockWidget(dailyWidget);
+    mockRunWidgetQuery.mockResolvedValue([{ value: null }]);
+
+    const result = await handler(eventWith("w1", { dateFrom: "2026-10-01", dateTo: "2026-10-31" }));
+
+    expect(JSON.parse(result.body).data).toEqual([{ value: null }]);
+  });
+
+  test("una agregación normal no se toca", async () => {
+    mockWidget({ ...dailyWidget, metric: { field: "total", aggregation: "sum" } });
+    mockRunWidgetQuery.mockResolvedValue([{ value: 3100 }]);
+
+    const result = await handler(eventWith("w1", { dateFrom: "2026-10-01", dateTo: "2026-10-31" }));
+
+    expect(JSON.parse(result.body).data).toEqual([{ value: 3100 }]);
+  });
+});

@@ -7,7 +7,7 @@ jest.mock("../../src/shared/auth", () => ({
 }));
 
 import { handler } from "../../src/widgets/fieldsHandler";
-import { AGGREGATIONS, CATEGORICAL_FIELDS, EVENT_COUNT_FIELD, NUMERIC_FIELDS } from "../../src/widgets/fields";
+import { CATEGORICAL_FIELDS, EVENT_COUNT_FIELD, NUMERIC_FIELDS, WIDGET_AGGREGATIONS } from "../../src/widgets/fields";
 
 function eventWith(tenantId: string | undefined): APIGatewayProxyWithCognitoAuthorizerEvent {
   return {
@@ -21,7 +21,7 @@ test("devuelve la lista blanca completa, incluyendo el pseudo-campo event_count"
 
   expect(body.numericFields).toEqual([...NUMERIC_FIELDS, EVENT_COUNT_FIELD]);
   expect(body.categoricalFields).toEqual(CATEGORICAL_FIELDS);
-  expect(body.aggregations).toEqual(AGGREGATIONS);
+  expect(body.aggregations).toEqual(WIDGET_AGGREGATIONS);
 });
 
 test("sin sesión de Cognito (sin claim de tenantId): 403", async () => {

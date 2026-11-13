@@ -120,6 +120,27 @@ export function buildWidgetQuery(widget: WidgetRecord, maxGroups: number = MAX_G
     aggSql === "AVG" ? `COUNT(${column})` : undefined);
 }
 
+/**
+ * Días entre la primera y la última venta que cumplen los filtros del widget
+ * (ambos incluidos). Es el denominador del promedio diario cuando el rango no
+ * trae las dos fechas (período "Todo"). Devuelve NULL si no hay ventas.
+ */
+export function buildDaySpanQuery(widget: WidgetRecord, timeZone?: string): AthenaQuery {
+  if (timeZone !== undefined && timeZone !== "UTC" && !isValidTimeZone(timeZone)) {
+    throw new Error(`zona horaria inválida: "${timeZone}"`);
+  }
+  const dateError = dateFilterError(widget.filters ?? {});
+  if (dateError) throw new Error(dateError);
+  const { whereClause, params } = buildWhere(widget, timeZone);
+  const day = `CAST(${localDateExpression(timeZone)} AS date)`;
+  return {
+    sql:
+      `SELECT date_diff('day', MIN(${day}), MAX(${day})) + 1 AS value ` +
+      `FROM ${ANALYTICS_DATABASE}.${ANALYTICS_TABLE} WHERE ${whereClause}`,
+    params,
+  };
+}
+
 // `capturedat` (usado en los filtros de fecha de abajo) es una columna
 // normal, no una de partición — filtrar solo por ella no le dice nada a
 // Athena sobre qué particiones puede saltear. Sin acotar `year` (columna
