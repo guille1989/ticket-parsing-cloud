@@ -17,7 +17,7 @@ import { PAYMENT_METHODS, resolvePaymentMethodFilter } from "../parsing/bedrockS
 import { AthenaTimeoutError, runWidgetQuery as runAthenaQuery, type WidgetDataPoint } from "../widgets/athenaQuery.js";
 import { dateFilterError } from "../widgets/dateFilters.js";
 import { extractProductVolume } from "./productVolume.js";
-import { PERIODS, buildCalendarBlock, isPeriodName, localClock, resolvePeriod, type ResolvedPeriod } from "./periods.js";
+import { PERIODS, buildCalendarBlock, isPeriodName, localClock, resolvePeriod, weekdayName, type ResolvedPeriod } from "./periods.js";
 import { localDate as localDateOf } from "../advisor/localTime.js";
 import { addDays } from "../analytics/engine/time.js";
 import {
@@ -582,6 +582,14 @@ async function runWidgetQueryTool(input: unknown, tenantId: string, ctx: ToolCon
     ...(primaryNote ? { note: primaryNote } : {}),
   };
   if (groupBy === "description") return { ...meta, data: data.map((row) => ({ ...row, volume: extractProductVolume(row.label) })) };
+  // Por día: el servidor pone el día de la semana en cada fila; el modelo lo calculaba de cabeza
+  // y fallaba (2026-11-13: dijo "domingo 9" siendo lunes).
+  if (groupBy === "day") {
+    return {
+      ...meta,
+      data: filled.rows.map((row) => (row.label && /^\d{4}-\d{2}-\d{2}$/.test(row.label) ? { ...row, weekday: weekdayName(row.label) } : row)),
+    };
+  }
   if (groupBy !== "agent") return { ...meta, data: filled.rows };
 
   // Por sucursal: Athena devuelve el agentId (UUID) — se traduce al nombre del local.

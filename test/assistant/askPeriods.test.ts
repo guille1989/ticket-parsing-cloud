@@ -152,7 +152,8 @@ test("groupBy day sin rango no rellena nada", async () => {
   mockRunAthenaQuery.mockResolvedValue([{ label: "2026-11-03", value: 500 }]);
   await handler(event(ASK));
   const { json } = toolResult();
-  expect(json?.data).toEqual([{ label: "2026-11-03", value: 500 }]);
+  // El servidor agrega el día de la semana (2026-11-03 fue martes) para que el modelo no lo calcule.
+  expect(json?.data).toEqual([{ label: "2026-11-03", value: 500, weekday: "martes" }]);
   expect(json?.daysWithoutTickets).toBeUndefined();
 });
 
