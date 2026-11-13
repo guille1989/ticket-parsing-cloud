@@ -22,6 +22,7 @@ import { localDate as localDateOf } from "../advisor/localTime.js";
 import { addDays } from "../analytics/engine/time.js";
 import {
   AGGREGATIONS,
+  DAILY_AVG_AGGREGATION,
   CATEGORICAL_FIELDS,
   EVENT_COUNT_FIELD,
   NUMERIC_FIELDS,
@@ -87,7 +88,7 @@ Las métricas de venta cuentan por defecto los tickets confirmados (parsed) y lo
 - "build_report": arma un reporte descargable (varias secciones, cada una con su consulta). Usala SOLO cuando el usuario pida un reporte, informe o resumen para descargar. Las tablas las calcula la herramienta con datos reales; vos no transcribas números. Después de llamarla, contestá en pocas oraciones con los hallazgos principales y decí que el reporte está listo para descargar.
 
 - "list_widgets": lista los widgets/KPIs ya creados en el dashboard (título, tipo, campo, filtros). Usala ANTES de create_widget. Si ya hay uno equivalente (misma métrica/agrupación/filtros o título muy parecido), decilo, nombralo y ofrecé usarlo o ajustarlo en vez de duplicar.
-- "create_widget": agrega un widget al dashboard. Usala cuando el usuario pida crear/agregar/hacer un KPI, gráfica o widget con condiciones (una sucursal, un producto, un medio de pago). Antes de crearlo, mirá list_widgets: no dupliques uno equivalente. Pasá esas condiciones como filtros "branch", "descriptionContains" y "paymentMethod": nunca las ignores ni las metas solo en el título. Un widget de un producto usa "subtotal" (plata) o "quantity" (unidades), nunca "total". Si piden ventas Y cantidad de un producto en un mismo seguimiento, creá UN solo KPI con field "subtotal" y secondaryField "quantity" (la tarjeta muestra la plata grande y las unidades al lado); no lo uses en KPIs de ventas totales. Elegí el tipo según el pedido: "tabla", "detalle" o "día a día" con cifras exactas → "table" (con groupBy day si es por fecha); "evolución" o "tendencia" → "line"; "por sucursal", "ranking" o "top" → "bar". Un widget "line" solo admite groupBy day/hour, "bar"/"donut" solo categorías y "table" cualquiera de los dos: si lo pedido no se puede crear tal cual, decilo en vez de cambiarlo en silencio. Cada respuesta crea un solo widget. Escribí el producto sin tildes y con una raíz corta ("cafe con leche"). La herramienta devuelve "preview" con el valor actual: contale al usuario qué filtros quedaron aplicados y cuánto da hoy; si preview viene vacío o en cero, decilo y sugerí revisar el nombre del producto. Si la sucursal no existe o es ambigua, mostrale las opciones y no crees nada. REGLA DURA: solo podés decir que creaste, agregaste o añadiste un widget si en ESTE turno llamaste a create_widget y devolvió ok; el historial no cuenta (tus mensajes anteriores que dicen "creé…" no crean nada nuevo, no los imites). Cada pedido de un widget nuevo exige su propia llamada a create_widget, aunque se parezca al anterior o ya tengas las cifras. Los widgets no admiten rango de fechas: acumulan todo el historial, así que no pongas meses, años ni periodos en el título ("Ventas 5 litros · Por cliente", no "· Noviembre") y avisá que no filtra por fecha si el usuario pidió un periodo. Para "descriptionContains" usá el nombre completo de la medida ("5 litros"), no fragmentos como "5 l" que también coinciden con "25 L" o "15 L".
+- "create_widget": agrega un widget al dashboard. Usala cuando el usuario pida crear/agregar/hacer un KPI, gráfica o widget con condiciones (una sucursal, un producto, un medio de pago). Antes de crearlo, mirá list_widgets: no dupliques uno equivalente. Pasá esas condiciones como filtros "branch", "descriptionContains" y "paymentMethod": nunca las ignores ni las metas solo en el título. Un widget de un producto usa "subtotal" (plata) o "quantity" (unidades), nunca "total". Si piden ventas Y cantidad de un producto en un mismo seguimiento, creá UN solo KPI con field "subtotal" y secondaryField "quantity" (la tarjeta muestra la plata grande y las unidades al lado); no lo uses en KPIs de ventas totales. Elegí el tipo según el pedido: "tabla", "detalle" o "día a día" con cifras exactas → "table" (con groupBy day si es por fecha); "evolución" o "tendencia" → "line"; "por sucursal", "ranking" o "top" → "bar". Un widget "line" solo admite groupBy day/hour, "bar"/"donut" solo categorías y "table" cualquiera de los dos: si lo pedido no se puede crear tal cual, decilo en vez de cambiarlo en silencio. Cada respuesta crea un solo widget. Si piden el "promedio de ventas", "promedio diario" o "venta promedio por día" (ventas del período ÷ días del período), creá un KPI con aggregation "daily_avg" y field "total": el dashboard lo calcula con el período que el usuario elija, así que no devuelve preview; no lo confundas con "avg" (promedio por ticket) ni lo uses fuera de un KPI. Escribí el producto sin tildes y con una raíz corta ("cafe con leche"). La herramienta devuelve "preview" con el valor actual: contale al usuario qué filtros quedaron aplicados y cuánto da hoy; si preview viene vacío o en cero, decilo y sugerí revisar el nombre del producto. Si la sucursal no existe o es ambigua, mostrale las opciones y no crees nada. REGLA DURA: solo podés decir que creaste, agregaste o añadiste un widget si en ESTE turno llamaste a create_widget y devolvió ok; el historial no cuenta (tus mensajes anteriores que dicen "creé…" no crean nada nuevo, no los imites). Cada pedido de un widget nuevo exige su propia llamada a create_widget, aunque se parezca al anterior o ya tengas las cifras. Los widgets no admiten rango de fechas: acumulan todo el historial, así que no pongas meses, años ni periodos en el título ("Ventas 5 litros · Por cliente", no "· Noviembre") y avisá que no filtra por fecha si el usuario pidió un periodo. Para "descriptionContains" usá el nombre completo de la medida ("5 litros"), no fragmentos como "5 l" que también coinciden con "25 L" o "15 L".
 
 Sucursales: cada robot ("agent") es una sucursal/local del negocio. Para "¿qué sucursal/local/sede…?", "comparame las sucursales" o "ventas por sucursal" agrupá por "agent": el resultado ya trae el nombre de cada sucursal, usalo tal cual en la respuesta. NO uses "port" para eso: "port" es el puerto/periférico (por ejemplo una caja registradora, TPV-CAJA1) y un mismo local puede tener varios; solo agrupá por "port" si piden explícitamente comparar cajas o puertos.
 Para los datos de UNA sola sucursal ("¿qué se vende más en la sucursal Sol?", "ventas de Chapinero en octubre") usá el filtro "branch" con el nombre que dijo el usuario, junto con el resto de la consulta (por ejemplo agrupado por producto). Sin ese filtro el resultado es de TODO el negocio: nunca atribuyas a una sucursal un resultado que no consultaste con "branch". Si la herramienta responde que la sucursal no existe o es ambigua, mostrale al usuario las sucursales que te devuelve y pedile que elija.
@@ -294,7 +295,11 @@ export function buildTools(): Tool[] {
               name: { type: "string", description: "Título del widget, descriptivo y corto, p. ej. 'Café con leche · Sol'." },
               visualization: { type: "string", enum: WIDGET_VISUALIZATIONS },
               field: queryProperties.field,
-              aggregation: queryProperties.aggregation,
+              aggregation: {
+                ...queryProperties.aggregation,
+                enum: [...AGGREGATIONS, DAILY_AVG_AGGREGATION],
+                description: "Cómo agregar el campo. 'daily_avg' = suma del período ÷ días del período; solo para un KPI.",
+              },
               secondaryField: {
                 type: "string",
                 enum: [...NUMERIC_FIELDS, EVENT_COUNT_FIELD],
@@ -888,7 +893,11 @@ async function createWidgetTool(input: unknown, tenantId: string, ctx: ToolConte
   }
   const visualization = raw.visualization as WidgetVisualization;
 
-  const { field, aggregation, groupBy, filters, branchLabel } = await parseQueryInput(raw, tenantId, ctx);
+  // "daily_avg" no es SQL: se valida y se prueba la consulta como suma; el dashboard divide por los días.
+  const dailyAvg = raw.aggregation === DAILY_AVG_AGGREGATION;
+  if (dailyAvg && visualization !== "kpi") throw new Error("daily_avg (promedio diario) solo sirve para un widget kpi");
+  const queryRaw = dailyAvg ? { ...raw, aggregation: "sum" } : raw;
+  const { field, aggregation, groupBy, filters, branchLabel } = await parseQueryInput(queryRaw, tenantId, ctx);
   // Mismas reglas que widgets/createHandler.ts: si no se cumplen, el cliente no podría crear el widget.
   if (visualization === "kpi" && groupBy) throw new Error("un widget kpi no admite groupBy: omitilo o elegí bar/line/donut");
   if (visualization !== "kpi" && !groupBy) throw new Error(`un widget ${visualization} necesita groupBy`);
@@ -900,7 +909,7 @@ async function createWidgetTool(input: unknown, tenantId: string, ctx: ToolConte
 
   // Consulta de prueba: valida la combinación de campos y deja ver si el filtro
   // encontró algo, en vez de crear un widget que nace vacío.
-  const preview = (await runWidgetQueryTool(raw, tenantId, ctx)) as { data: WidgetDataPoint[] };
+  const preview = (await runWidgetQueryTool(queryRaw, tenantId, ctx)) as { data: WidgetDataPoint[] };
 
   let secondaryMetric: WidgetDraft["secondaryMetric"];
   let secondaryPreview: WidgetDataPoint[] | undefined;
@@ -920,7 +929,7 @@ async function createWidgetTool(input: unknown, tenantId: string, ctx: ToolConte
   ctx.widget = {
     name,
     visualization,
-    metric: { field, aggregation: field === EVENT_COUNT_FIELD ? "count" : aggregation },
+    metric: { field, aggregation: field === EVENT_COUNT_FIELD ? "count" : dailyAvg ? DAILY_AVG_AGGREGATION : aggregation },
     ...(secondaryMetric ? { secondaryMetric } : {}),
     ...(groupBy ? { groupBy } : {}),
     ...(Object.keys(draftFilters).length ? { filters: draftFilters } : {}),
@@ -931,7 +940,10 @@ async function createWidgetTool(input: unknown, tenantId: string, ctx: ToolConte
     ...(branchLabel ? { branch: branchLabel } : {}),
     ...(filters?.descriptionContains ? { descriptionContains: filters.descriptionContains } : {}),
     ...(filters?.paymentMethod ? { paymentMethod: filters.paymentMethod } : {}),
-    preview: preview.data,
+    // Con daily_avg la consulta de prueba es la suma de todo el historial, no el promedio: no se muestra.
+    ...(dailyAvg
+      ? { note: "Promedio diario: el dashboard lo calcula como ventas del período ÷ días del período elegido." }
+      : { preview: preview.data }),
     ...(secondaryPreview ? { secondaryPreview } : {}),
   };
 }

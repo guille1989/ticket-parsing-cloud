@@ -1247,6 +1247,39 @@ test("create_widget: KPI por medio de pago persiste paymentMethod en el draft (p
   expect(json).toMatchObject({ ok: true, paymentMethod: "Datafono", preview: [{ value: 4500 }] });
 });
 
+test("create_widget: promedio diario guarda daily_avg, prueba la consulta como suma y no devuelve preview", async () => {
+  mockBedrockSend
+    .mockResolvedValueOnce(
+      toolUseResponse("tu1", "create_widget", { name: "Promedio de ventas", visualization: "kpi", field: "total", aggregation: "daily_avg" }),
+    )
+    .mockResolvedValueOnce(textResponse("Listo, KPI de promedio diario."));
+  mockRunAthenaQuery.mockResolvedValue([{ value: 99000 }]);
+
+  const result = await handler(eventWith({ question: "hazme un kpi de promedio de ventas" }, "tenant-x"));
+
+  expect(result.statusCode).toBe(200);
+  expect(JSON.parse(result.body).widget).toEqual({
+    name: "Promedio de ventas",
+    visualization: "kpi",
+    metric: { field: "total", aggregation: "daily_avg" },
+  });
+  expect(mockRunAthenaQuery.mock.calls[0][0]).toContain("SUM(");
+  const json = mockBedrockSend.mock.calls[1][0].input.messages[2].content[0].toolResult.content[0].json;
+  expect(json).toMatchObject({ ok: true, note: expect.stringContaining("Promedio diario") });
+  expect(json).not.toHaveProperty("preview");
+});
+
+test("create_widget rechaza daily_avg fuera de un KPI", async () => {
+  mockBedrockSend
+    .mockResolvedValueOnce(toolUseResponse("tu1", "create_widget", { name: "X", visualization: "bar", field: "total", aggregation: "daily_avg", groupBy: "agent" }))
+    .mockResolvedValueOnce(textResponse("No se puede."));
+
+  const result = await handler(eventWith({ question: "barras de promedio diario" }, "tenant-x"));
+
+  expect(JSON.parse(result.body).widget).toBeUndefined();
+  expect(JSON.stringify(mockBedrockSend.mock.calls[1][0].input.messages)).toMatch(/solo sirve para un widget kpi/);
+});
+
 test.each([
   ["total con filtro de producto", { visualization: "kpi", field: "total", aggregation: "sum", filters: { descriptionContains: "cafe" } }, /un valor por ticket/],
   ["kpi con groupBy", { visualization: "kpi", field: "subtotal", aggregation: "sum", groupBy: "agent" }, /no admite groupBy/],
