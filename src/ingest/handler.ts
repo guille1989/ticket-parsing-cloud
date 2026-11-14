@@ -6,11 +6,12 @@ import { PutCommand } from "@aws-sdk/lib-dynamodb";
 import { unmarshall } from "@aws-sdk/util-dynamodb";
 import type { APIGatewayProxyEvent, APIGatewayProxyResult } from "aws-lambda";
 
-import { decodeXmlBytes, readUblIdentity, SALE_TYPE_CODES } from "../parsing/ubl.js";
+import { parseInvoicePdfText } from "../parsing/invoicePdf.js";
+import { decodeXmlBytes, readUblIdentity, SALE_TYPE_CODES, ublDedupHash } from "../parsing/ubl.js";
 import { resolveAgentByApiKeyId } from "../shared/agent.js";
-import { ddb, dedupKey, RAW_BUCKET, ticketKey, ticketStatusGsiKey, TICKETS_TABLE } from "../shared/dynamo.js";
+import { ddb, dedupKey, RAW_BUCKET, sellerKey, ticketKey, ticketStatusGsiKey, TICKETS_TABLE } from "../shared/dynamo.js";
 import { getTenant, resolveTenantByApiKeyId } from "../shared/tenant.js";
-import { TicketRecord } from "../shared/types.js";
+import { SellerRecord, TicketRecord } from "../shared/types.js";
 
 type ResolvedTenant = { tenantId: string; blocked: boolean; agentId?: string };
 
@@ -47,7 +48,10 @@ const s3 = new S3Client({});
  */
 type RawTicketBody =
   | { ticketId: string; port: string; capturedAt: string; rawKind: "text"; rawContent: string }
-  | { ticketId: string; port: string; capturedAt: string; rawKind: "escpos" | "ubl"; rawContent: Buffer };
+  | { ticketId: string; port: string; capturedAt: string; rawKind: "escpos" | "ubl" | "pdftext"; rawContent: Buffer };
+
+/** Lo que sí se guarda como ticket; el texto de un PDF de factura nunca llega a S3 ni a la tabla de tickets. */
+type TicketRawKind = Exclude<RawTicketBody["rawKind"], "pdftext">;
 
 const RAW_EXTENSION = { text: "txt", escpos: "escpos", ubl: "xml" } as const;
 const RAW_CONTENT_TYPE = {
@@ -90,6 +94,9 @@ export const MAX_RAW_ESCPOS_BYTES = 4 * 1024 * 1024;
 // El XML de una factura electrónica ronda los 10-20 KB (con firma digital); 1 MB
 // deja margen para una con muchas líneas sin aceptar cualquier cosa.
 const MAX_RAW_UBL_BYTES = 1024 * 1024;
+// Lo que sube el agente de un PDF de factura es solo su texto (~6 KB, una línea por
+// renglón impreso). 256 KB deja margen para una factura con muchas líneas. Solo se lee, no se guarda.
+const MAX_RAW_PDF_TEXT_BYTES = 256 * 1024;
 const MAX_RAW_BASE64_CHARS = Math.ceil(MAX_RAW_ESCPOS_BYTES / 3) * 4 + 4;
 const BASE64_PATTERN = /^[A-Za-z0-9+/]+={0,2}$/;
 
@@ -149,11 +156,11 @@ export function validateBody(body: unknown): BodyValidation {
   const common = { ticketId: b.ticketId, port: b.port, capturedAt: b.capturedAt };
 
   if (hasBase64) {
-    if (b.rawEncoding !== "escpos" && b.rawEncoding !== "ubl") {
-      return { ok: false, error: 'rawEncoding inválido: con rawBase64 se espera "escpos" o "ubl"' };
+    if (b.rawEncoding !== "escpos" && b.rawEncoding !== "ubl" && b.rawEncoding !== "pdftext") {
+      return { ok: false, error: 'rawEncoding inválido: con rawBase64 se espera "escpos", "ubl" o "pdftext"' };
     }
     const rawKind = b.rawEncoding;
-    const maxBytes = rawKind === "ubl" ? MAX_RAW_UBL_BYTES : MAX_RAW_ESCPOS_BYTES;
+    const maxBytes = rawKind === "ubl" ? MAX_RAW_UBL_BYTES : rawKind === "pdftext" ? MAX_RAW_PDF_TEXT_BYTES : MAX_RAW_ESCPOS_BYTES;
     if (typeof b.rawBase64 !== "string" || b.rawBase64.length === 0) {
       return { ok: false, error: "rawBase64 inválido, se esperaba base64 no vacío" };
     }
@@ -196,6 +203,40 @@ function contentFingerprint(...fields: (string | Buffer)[]): string {
   return hash.digest("hex");
 }
 
+/**
+ * Lee el vendedor del texto del PDF de una factura y lo deja en un registro `SELLER#`
+ * (ver `SellerRecord`). No busca el ticket de esa factura: este Lambda solo
+ * escribe en la tabla, y la unión la hace el parser desde el Stream, así no
+ * importa si el PDF llega antes o después del XML. Escribir dos veces lo mismo
+ * (el agente reintenta, o el ERP regenera el PDF) es inofensivo.
+ */
+async function handleInvoicePdfText(tenantId: string, port: string, ticketId: string, text: Buffer): Promise<APIGatewayProxyResult> {
+  const result = parseInvoicePdfText(text.toString("utf-8"));
+  if (result.kind === "invalid") {
+    return { statusCode: 400, body: JSON.stringify({ error: `PDF de factura inválido: ${result.reason}` }) };
+  }
+  if (result.kind === "ignored") {
+    console.log(`[ingest] PDF ignorado: tenant=${tenantId} port=${port} motivo=${result.reason}`);
+    return { statusCode: 202, body: JSON.stringify({ ticketId, ignored: true }) };
+  }
+
+  const hash = ublDedupHash(result.issuerId, result.documentNumber);
+  const now = new Date();
+  const record: SellerRecord & Record<string, unknown> = {
+    ...sellerKey(tenantId, hash),
+    tenantId,
+    documentNumber: result.documentNumber,
+    issuerId: result.issuerId,
+    sellerId: result.sellerId,
+    sellerName: result.sellerName,
+    createdAt: now.toISOString(),
+    ttl: Math.floor(now.getTime() / 1000) + DEDUP_UBL_WINDOW_SECONDS,
+  };
+  await ddb.send(new PutCommand({ TableName: TICKETS_TABLE, Item: record }));
+  console.log(`[ingest] vendedor de factura registrado: tenant=${tenantId} port=${port} documento=${result.documentNumber}`);
+  return { statusCode: 202, body: JSON.stringify({ ticketId, seller: true }) };
+}
+
 export async function handler(event: APIGatewayProxyEvent): Promise<APIGatewayProxyResult> {
   const apiKeyId = event.requestContext.identity?.apiKeyId;
   if (!apiKeyId) {
@@ -228,7 +269,14 @@ export async function handler(event: APIGatewayProxyEvent): Promise<APIGatewayPr
   // no sabe si un fallo de red pasó antes o después de que el servidor
   // procesara el pedido) manda el mismo id, y la escritura condicional de
   // abajo lo detecta como duplicado en vez de crear un ticket nuevo.
-  const { ticketId, rawKind } = validBody;
+  const { ticketId } = validBody;
+
+  // El PDF de una factura no es un ticket: solo aporta el vendedor de una factura
+  // que llega por su XML. Se resuelve aparte y no toca S3 ni la cola de parseo.
+  if (validBody.rawKind === "pdftext") {
+    return handleInvoicePdfText(tenantId, validBody.port, ticketId, validBody.rawContent as Buffer);
+  }
+  const rawKind = validBody.rawKind as TicketRawKind;
   const rawS3Key = `tenants/${tenantId}/${ticketId}.${RAW_EXTENSION[rawKind]}`;
 
   // Una factura electrónica se identifica por número + emisor (ver
@@ -249,7 +297,7 @@ export async function handler(event: APIGatewayProxyEvent): Promise<APIGatewayPr
       );
       return { statusCode: 202, body: JSON.stringify({ ticketId, ignored: true }) };
     }
-    dedupHash = createHash("sha256").update(`ubl\n${identity.issuerId}\n${identity.documentNumber}`, "utf-8").digest("hex");
+    dedupHash = ublDedupHash(identity.issuerId, identity.documentNumber);
     dedupTtlSeconds = DEDUP_UBL_WINDOW_SECONDS;
   } else {
     // Hash sobre agente + puerto + contenido crudo: dos tickets del mismo puerto

@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import { child, children, parseXml, pathTo, textOf, XmlNode, XmlParseError } from "./xmlLite.js";
 import type { ParsedItem, ParsedTicket } from "./types.js";
 
@@ -32,6 +34,15 @@ export interface UblIdentity {
   /** NIT de quien emite; junto con el número identifica el documento de forma única. */
   issuerId: string;
   typeCode: string | undefined;
+}
+
+/**
+ * Huella de una factura por su número y su emisor. Es la clave del marcador de
+ * duplicados de `ingest` (`DEDUP#`) y del vendedor leído del PDF (`SELLER#`):
+ * los tres tienen que calcularla igual para encontrarse.
+ */
+export function ublDedupHash(issuerId: string, documentNumber: string): string {
+  return createHash("sha256").update(`ubl\n${issuerId}\n${documentNumber}`, "utf-8").digest("hex");
 }
 
 /**

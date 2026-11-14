@@ -72,6 +72,8 @@ export function buildAnalyticsBody(ctx: AnalyticsTicketContext, parsed: ParsedTi
       purchaseOrder: parsed.purchaseOrder ?? null,
       paymentDueDate: parsed.paymentDueDate ?? null,
       paymentMethod: parsed.paymentMethod ?? null,
+      sellerId: parsed.sellerId ?? null,
+      sellerName: parsed.sellerName ?? null,
     }),
   );
 

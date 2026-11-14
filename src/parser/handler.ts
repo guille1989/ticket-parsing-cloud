@@ -1,6 +1,6 @@
 import { AttributeValue, ConditionalCheckFailedException } from "@aws-sdk/client-dynamodb";
 import { GetObjectCommand, S3Client } from "@aws-sdk/client-s3";
-import { UpdateCommand } from "@aws-sdk/lib-dynamodb";
+import { GetCommand, QueryCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import { unmarshall } from "@aws-sdk/util-dynamodb";
 import type { DynamoDBBatchResponse, DynamoDBRecord, DynamoDBStreamEvent } from "aws-lambda";
 
@@ -10,11 +10,11 @@ import { tryBedrockVision } from "../parsing/bedrockVision.js";
 import { checkEconomicCoherence } from "../parsing/economicCoherence.js";
 import { extractRasterTiles, looksRasterDominant, readEscpos } from "../parsing/escpos.js";
 import { getParser } from "../parsing/registry.js";
-import { decodeXmlBytes, parseUblInvoice } from "../parsing/ubl.js";
+import { decodeXmlBytes, parseUblInvoice, readUblIdentity, ublDedupHash } from "../parsing/ubl.js";
 import type { ParsedTicket } from "../parsing/types.js";
-import { ddb, RAW_BUCKET, ticketKey, ticketStatusGsiKey, TICKETS_TABLE } from "../shared/dynamo.js";
+import { ddb, dedupKey, RAW_BUCKET, sellerKey, ticketKey, ticketStatusGsiKey, TICKETS_TABLE } from "../shared/dynamo.js";
 import { getTenant } from "../shared/tenant.js";
-import { ParseJobMessage, TicketRecord } from "../shared/types.js";
+import { ParseJobMessage, SellerRecord, TicketRecord } from "../shared/types.js";
 
 const s3 = new S3Client({});
 
@@ -53,6 +53,13 @@ export async function handler(event: DynamoDBStreamEvent): Promise<DynamoDBBatch
 }
 
 async function processRecord(record: DynamoDBRecord): Promise<void> {
+  // El vendedor leído del PDF de una factura (lo escribe `ingest`): se une al
+  // ticket de esa factura si ya existe. Si todavía no, lo recoge el parseo del XML.
+  if (record.dynamodb?.Keys?.sk?.S?.startsWith("SELLER#")) {
+    await applySellerToTicket(record);
+    return;
+  }
+
   // Solo tickets nuevos sin procesar todavía. Un MODIFY (ej. cuando este
   // mismo Lambda actualiza el ticket a parsed/failed más abajo) no tiene
   // que volver a dispararse a sí mismo.
@@ -230,12 +237,100 @@ async function parseTicket(message: ParseJob): Promise<void> {
 async function reprocessUblInvoice(message: ParseJob): Promise<void> {
   const raw = await s3.send(new GetObjectCommand({ Bucket: RAW_BUCKET, Key: message.rawS3Key }));
   const bytes = Buffer.from((await raw.Body?.transformToByteArray()) ?? new Uint8Array());
-  const result = parseUblInvoice(decodeXmlBytes(bytes));
+  const xml = decodeXmlBytes(bytes);
+  const result = parseUblInvoice(xml);
   if (result.kind !== "sale") {
     await markFailed(message, result.reason);
     return;
   }
+  // El vendedor no viene en el XML: si el PDF de esta factura ya llegó, se une acá.
+  const seller = await findSellerForInvoice(message.tenantId, xml);
+  if (seller) {
+    result.ticket.sellerId = seller.sellerId;
+    result.ticket.sellerName = seller.sellerName;
+  }
   await markParsed(message, result.ticket, "deterministic", "parsed");
+}
+
+/** El vendedor que dejó el PDF de la factura de este XML, o `undefined` si el PDF no llegó (todavía). */
+async function findSellerForInvoice(tenantId: string, xml: string): Promise<SellerRecord | undefined> {
+  const identity = readUblIdentity(xml);
+  if ("error" in identity) return undefined;
+  const found = await ddb.send(
+    new GetCommand({
+      TableName: TICKETS_TABLE,
+      Key: sellerKey(tenantId, ublDedupHash(identity.issuerId, identity.documentNumber)),
+      ConsistentRead: true,
+    }),
+  );
+  return found.Item as SellerRecord | undefined;
+}
+
+/**
+ * Une el vendedor de un PDF al ticket de su factura. El ticket se encuentra por
+ * el marcador de deduplicación de esa factura (mismo hash que el registro del
+ * vendedor), que guarda su `ticketId` y `capturedAt`. Si el XML aún no se
+ * procesó no hay nada que hacer: `findSellerForInvoice` lo recoge al parsearlo.
+ */
+async function applySellerToTicket(record: DynamoDBRecord): Promise<void> {
+  if (record.eventName === "REMOVE" || !record.dynamodb?.NewImage) return;
+  const seller = unmarshall(record.dynamodb.NewImage as Record<string, AttributeValue>) as SellerRecord;
+  const hash = ublDedupHash(seller.issuerId, seller.documentNumber);
+
+  const marker = (
+    await ddb.send(new GetCommand({ TableName: TICKETS_TABLE, Key: dedupKey(seller.tenantId, hash), ConsistentRead: true }))
+  ).Item as { ticketId?: string; capturedAt?: string } | undefined;
+  if (!marker?.ticketId) {
+    console.log(`[parser] vendedor de ${seller.documentNumber} (tenant ${seller.tenantId}): la factura aún no llegó, queda a la espera`);
+    return;
+  }
+
+  const key = marker.capturedAt
+    ? ticketKey(seller.tenantId, marker.capturedAt, marker.ticketId)
+    : await findTicketKey(seller.tenantId, marker.ticketId);
+  if (!key) {
+    console.warn(`[parser] vendedor de ${seller.documentNumber}: no se encontró el ticket ${marker.ticketId} (tenant ${seller.tenantId})`);
+    return;
+  }
+
+  try {
+    await ddb.send(
+      new UpdateCommand({
+        TableName: TICKETS_TABLE,
+        Key: key,
+        UpdateExpression: "SET sellerId = :id, sellerName = :name",
+        // Solo si el ticket ya existe y el dato cambia: reenviar el mismo PDF no
+        // debe reescribir la copia analítica.
+        ConditionExpression: "attribute_exists(pk) AND (attribute_not_exists(sellerId) OR sellerId <> :id OR sellerName <> :name)",
+        ExpressionAttributeValues: { ":id": seller.sellerId, ":name": seller.sellerName },
+      }),
+    );
+    console.log(`[parser] vendedor unido al ticket ${marker.ticketId}: factura ${seller.documentNumber} (tenant ${seller.tenantId})`);
+  } catch (err) {
+    if (!(err instanceof ConditionalCheckFailedException)) throw err;
+    // El ticket aún no está escrito (lo recoge su parseo) o ya tenía este vendedor.
+  }
+}
+
+/** Para marcadores anteriores a que guardaran `capturedAt`: busca el ticket por su id dentro del tenant. */
+async function findTicketKey(tenantId: string, ticketId: string): Promise<{ pk: string; sk: string } | undefined> {
+  let startKey: Record<string, unknown> | undefined;
+  do {
+    const page = await ddb.send(
+      new QueryCommand({
+        TableName: TICKETS_TABLE,
+        KeyConditionExpression: "pk = :pk AND begins_with(sk, :prefix)",
+        FilterExpression: "ticketId = :ticketId",
+        ExpressionAttributeValues: { ":pk": `TENANT#${tenantId}`, ":prefix": "TICKET#", ":ticketId": ticketId },
+        ProjectionExpression: "pk, sk",
+        ExclusiveStartKey: startKey,
+      }),
+    );
+    const hit = page.Items?.[0];
+    if (hit) return { pk: hit.pk as string, sk: hit.sk as string };
+    startKey = page.LastEvaluatedKey;
+  } while (startKey);
+  return undefined;
 }
 
 function coherentOrNull(candidate: ParsedTicket | null): { ticket: ParsedTicket | null; incoherenceReason?: string } {
@@ -245,7 +340,7 @@ function coherentOrNull(candidate: ParsedTicket | null): { ticket: ParsedTicket 
 }
 
 /** Campos que solo traen las facturas electrónicas: se escriben únicamente cuando el parseo los encontró. */
-const OPTIONAL_STRING_FIELDS = ["documentNumber", "docType", "customerName", "customerId", "purchaseOrder", "paymentDueDate", "paymentMethod"] as const;
+const OPTIONAL_STRING_FIELDS = ["documentNumber", "docType", "customerName", "customerId", "purchaseOrder", "paymentDueDate", "paymentMethod", "sellerId", "sellerName"] as const;
 
 /**
  * Escribe el resultado del parseo. En el camino automático (`onlyIfPending`) la

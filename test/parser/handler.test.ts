@@ -609,6 +609,12 @@ test("el parser no escribe analítica: de eso se encarga el consumidor del Strea
   expect(update.ExpressionAttributeValues[":status"]).toBe("parsed");
 });
 
+/** El UpdateItem del ticket, sin importar cuántas lecturas de apoyo hubo antes (p. ej. la del vendedor). */
+function ticketUpdate() {
+  const call = mockDdbSend.mock.calls.map((c) => c[0]).find((cmd) => cmd.input.UpdateExpression !== undefined);
+  return call.input;
+}
+
 describe("factura electrónica — rawKind ubl", () => {
   const xmlRecord = () => pendingTicket({ rawKind: "ubl", rawS3Key: "tenants/t1/tk1.xml" });
   const s3Xml = (file: string) => {
@@ -626,7 +632,7 @@ describe("factura electrónica — rawKind ubl", () => {
 
     expect(result.batchItemFailures).toEqual([]);
     expect(mockBedrockSend).not.toHaveBeenCalled();
-    const update = mockDdbSend.mock.calls[0][0].input;
+    const update = ticketUpdate();
     expect(update.ExpressionAttributeValues[":status"]).toBe("parsed");
     expect(update.ExpressionAttributeValues[":parsedBy"]).toBe("deterministic");
     expect(update.ExpressionAttributeValues[":total"]).toBe(364000);
@@ -642,7 +648,7 @@ describe("factura electrónica — rawKind ubl", () => {
 
     await handler({ Records: [streamRecord("INSERT", xmlRecord())] });
 
-    expect(mockDdbSend.mock.calls[0][0].input.ExpressionAttributeValues[":status"]).toBe("parsed");
+    expect(ticketUpdate().ExpressionAttributeValues[":status"]).toBe("parsed");
   });
 
   test("un documento soporte (compra) que llegara hasta acá queda failed con el motivo", async () => {

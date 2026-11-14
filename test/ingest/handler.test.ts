@@ -656,3 +656,99 @@ describe("factura electrónica (rawEncoding ubl)", () => {
     expect(mockS3Send).not.toHaveBeenCalled();
   });
 });
+
+describe("PDF de factura (rawEncoding pdftext) — vendedor", () => {
+  const FIXTURES = join(process.cwd(), "fixtures", "ubl");
+  const pdfText = (seller: string, number = "FVA38267") =>
+    [
+      "                              |      FACTURA ELECTRONICA DE VENTA      |",
+      "                 NIT.: 900528724-6                         +------------+",
+      `                 CRA 36 10 549 BODEGA 5                    | Numero: ${number}   |`,
+      "| Cliente : CLIENTE DE PRUEBA SAS                          | Forma de Pago: CREDITO |",
+      "| NIT.      :       890323309-6 Codigo: 890323309          +-----------+",
+      `| Direccion : CRA 36 10 107                                | Vendedor: ${seller} |`,
+    ].join("\n");
+  const pdfBody = (text: string) => {
+    const { rawText: _drop, ...bodyNoText } = VALID_BODY;
+    return { ...bodyNoText, port: "Carpeta PDF", rawBase64: Buffer.from(text, "utf-8").toString("base64"), rawEncoding: "pdftext" };
+  };
+
+  test("guarda el vendedor en un registro SELLER#, sin tocar S3 ni crear un ticket", async () => {
+    mockResolveTenantByApiKeyId.mockResolvedValue(validTenant);
+    mockDdbSend.mockResolvedValue({});
+
+    const result = await handler(eventWith("key1", pdfBody(pdfText("1144047585    RIOS NOREÑA DANIELA     "))));
+
+    expect(result.statusCode).toBe(202);
+    expect(JSON.parse(result.body)).toEqual({ ticketId: VALID_BODY.ticketId, seller: true });
+    expect(mockS3Send).not.toHaveBeenCalled();
+    expect(mockDdbSend).toHaveBeenCalledTimes(1);
+    const item = mockDdbSend.mock.calls[0][0].input.Item;
+    expect(item.pk).toBe("TENANT#t1");
+    expect(item.sk).toMatch(/^SELLER#[0-9a-f]{64}$/);
+    expect(item).toMatchObject({
+      tenantId: "t1",
+      documentNumber: "FVA38267",
+      issuerId: "900528724",
+      sellerId: "1144047585",
+      sellerName: "RIOS NOREÑA DANIELA",
+    });
+    expect(item.rawKind).toBeUndefined();
+    expect(item.ttl).toBeGreaterThan(Date.now() / 1000);
+  });
+
+  test("el registro del vendedor lleva el mismo hash que el marcador DEDUP# del XML de esa factura", async () => {
+    mockResolveTenantByApiKeyId.mockResolvedValue(validTenant);
+    mockS3Send.mockResolvedValue({});
+    mockDdbSend.mockResolvedValue({});
+
+    const { rawText: _drop, ...bodyNoText } = VALID_BODY;
+    await handler(
+      eventWith("key1", {
+        ...bodyNoText,
+        port: "Carpeta UNFE",
+        rawBase64: readFileSync(join(FIXTURES, "fe-erp-38267.xml")).toString("base64"),
+        rawEncoding: "ubl",
+      }),
+    );
+    const dedupSk: string = mockDdbSend.mock.calls[0][0].input.Item.sk;
+    mockDdbSend.mockClear();
+
+    await handler(eventWith("key1", pdfBody(pdfText("66760465      FERNANDEZ ROJAS MARIA CLAUDIA     "))));
+    const sellerSk: string = mockDdbSend.mock.calls[0][0].input.Item.sk;
+
+    expect(dedupSk).toMatch(/^DEDUP#/);
+    expect(sellerSk.replace("SELLER#", "")).toBe(dedupSk.replace("DEDUP#", ""));
+  });
+
+  test("una nota crédito se ignora con 202 y no escribe nada", async () => {
+    mockResolveTenantByApiKeyId.mockResolvedValue(validTenant);
+    const text = pdfText("900528724 INDUSTRIA ALIMENTICIA ALAMO SAS").replace("FACTURA ELECTRONICA DE VENTA", "Nota Credito de la Factura Electronica");
+
+    const result = await handler(eventWith("key1", pdfBody(text)));
+
+    expect(result.statusCode).toBe(202);
+    expect(JSON.parse(result.body)).toEqual({ ticketId: VALID_BODY.ticketId, ignored: true });
+    expect(mockDdbSend).not.toHaveBeenCalled();
+  });
+
+  test("un texto que no trae el vendedor es un 400 con el motivo", async () => {
+    mockResolveTenantByApiKeyId.mockResolvedValue(validTenant);
+    const text = pdfText("x").replace(/Vendedor:.*$/m, "");
+
+    const result = await handler(eventWith("key1", pdfBody(text)));
+
+    expect(result.statusCode).toBe(400);
+    expect(JSON.parse(result.body).error).toMatch(/no trae el vendedor/);
+    expect(mockDdbSend).not.toHaveBeenCalled();
+  });
+
+  test("un tenant bloqueado tampoco puede subir PDFs", async () => {
+    mockResolveTenantByApiKeyId.mockResolvedValue({ ...validTenant, status: "blocked" });
+
+    const result = await handler(eventWith("key1", pdfBody(pdfText("1 PEPE"))));
+
+    expect(result.statusCode).toBe(403);
+    expect(mockDdbSend).not.toHaveBeenCalled();
+  });
+});

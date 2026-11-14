@@ -49,6 +49,14 @@ export interface ParsedTicket {
   /** Solo facturas electrónicas: fecha límite de pago, `YYYY-MM-DD`. */
   paymentDueDate?: string;
   /**
+   * Solo facturas electrónicas con PDF: a quién se le paga la comisión de la
+   * venta (documento y nombre, tal como los imprime el ERP). No viene en el XML
+   * — se toma del PDF (`parsing/invoicePdf.ts`). Cuando vende la propia empresa
+   * son su NIT y su razón social: venta directa, sin comisionista.
+   */
+  sellerId?: string;
+  sellerName?: string;
+  /**
    * Con qué pagó el cliente ("Medio de pago" del ticket), normalizado a un
    * conjunto cerrado (ver `PAYMENT_METHODS` en `bedrockShared.ts`) para que se
    * pueda agrupar. Ausente = el ticket no lo trae o no se pudo leer.

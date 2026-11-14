@@ -35,6 +35,7 @@ export const CATEGORICAL_FIELDS = [
   "parsedBy",
   "description",
   "customer",
+  "seller",
   "volume",
   "paymentMethod",
   "hourOfDay",
@@ -116,6 +117,8 @@ const CATEGORICAL_COLUMN_BY_FIELD: Record<CategoricalField, string> = {
   description: "description",
   // Solo las facturas electrónicas traen cliente; el resto queda en NULL.
   customer: "customername",
+  // Vendedor (a quien se le paga la comisión), tomado del PDF de la factura; sin PDF queda NULL.
+  seller: "sellername",
   // Un valor por ticket (como "customer"); los tickets sin dato salen como NULL.
   paymentMethod: "paymentmethod",
   // Hora/día de la semana en UTC; con zona horaria las reemplaza `groupByExpression`.

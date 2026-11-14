@@ -52,6 +52,19 @@ export function dedupKey(tenantId: string, contentHash: string) {
   };
 }
 
+/**
+ * Vendedor leído del PDF de una factura (`SellerRecord`). Mismo hash que el
+ * marcador `DEDUP#` de esa factura (ver `ublDedupHash`), así el parser llega de
+ * una a la otra sin índices. El Stream dispara igual al parser, que lo procesa
+ * por el prefijo "SELLER#"; el consumidor de analítica ya filtra solo "TICKET#".
+ */
+export function sellerKey(tenantId: string, contentHash: string) {
+  return {
+    pk: `TENANT#${tenantId}`,
+    sk: `SELLER#${contentHash}`,
+  };
+}
+
 /** Clave de la tabla Tenants: PK = TENANT#<tenantId>. */
 export function tenantKey(tenantId: string) {
   return { pk: `TENANT#${tenantId}` };

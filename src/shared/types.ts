@@ -123,7 +123,8 @@ export interface TicketRecord {
    * antes de que existiera este campo, y toda la captura serie/TCP).
    * `"escpos"` = bytes ESC/POS crudos, que pueden ser texto o una imagen
    * raster — el parser decide y, si es imagen, le hace OCR. `"ubl"` = XML de
-   * una factura electrónica de la DIAN (ver `parsing/ubl.ts`).
+   * una factura electrónica de la DIAN (ver `parsing/ubl.ts`). Un PDF de factura
+   * nunca es un ticket: no se guarda y solo aporta el vendedor (`SellerRecord`).
    */
   rawKind?: "text" | "escpos" | "ubl";
   /** Solo facturas electrónicas: el número de la factura, ej. "FVA38267". */
@@ -136,6 +137,9 @@ export interface TicketRecord {
   purchaseOrder?: string;
   /** `YYYY-MM-DD`. */
   paymentDueDate?: string;
+  /** Vendedor (comisión) tomado del PDF de la factura — ver `ParsedTicket.sellerId`. */
+  sellerId?: string;
+  sellerName?: string;
   /** Medio de pago normalizado (Efectivo, QR, Datafono…) — ver `ParsedTicket.paymentMethod`. */
   paymentMethod?: string;
   parsedAt?: string;
@@ -163,6 +167,23 @@ export interface TicketRecord {
   reviewedBy?: string;
   reviewedAt?: string;
   reviewDecision?: "confirmed" | "discarded";
+}
+
+/**
+ * Vendedor de una factura, leído de su PDF. Vive en la tabla Tickets junto al
+ * marcador de deduplicación (SK = SELLER#<hash>, el mismo hash que `DEDUP#`):
+ * `ingest` solo lo escribe, y el parser lo une al ticket — cuando llega el PDF
+ * si el XML ya se procesó, o al procesar el XML si el PDF llegó antes.
+ */
+export interface SellerRecord {
+  tenantId: string;
+  documentNumber: string;
+  issuerId: string;
+  sellerId: string;
+  sellerName: string;
+  createdAt: string;
+  /** Epoch en segundos — TTL de la tabla Tickets. */
+  ttl?: number;
 }
 
 /**
