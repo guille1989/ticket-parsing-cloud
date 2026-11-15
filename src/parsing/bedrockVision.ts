@@ -9,7 +9,7 @@ import {
   sleep,
   TICKET_JSON_SHAPE,
 } from "./bedrockShared.js";
-import { reconcileWithTaxSection } from "./taxSection.js";
+import { reconcileLineDiscount, reconcileWithTaxSection } from "./taxSection.js";
 import type { ParsedTicket } from "./types.js";
 
 const bedrock = new BedrockRuntimeClient({});
@@ -31,6 +31,7 @@ Reglas estrictas:
 - En estas facturas el Precio y el Total de cada línea YA incluyen el IVA: la suma de los "subtotal" de los ítems es el VALOR A PAGAR. Base + Impuesto es solo la parte con IVA: da el VALOR A PAGAR, o menos si hay productos exentos. Nunca le sumes el IVA a un precio ni al total.
 - A veces un código de producto largo empuja las columnas Precio/Total fuera del papel y no se ven. Si pasa: con UNA sola línea de producto, su "subtotal" es el VALOR A PAGAR y "unitPrice" = VALOR A PAGAR / cantidad. Con VARIAS líneas, poné 0 en "unitPrice" y "subtotal" de las que no tengan precio visible — no repartas el total ni la Base entre ellas ni inventes precios.
 - "total": copiá el valor final impreso ("VALOR A PAGAR", "TOTAL"), no lo calcules. El efectivo recibido y el cambio NUNCA forman parte de esta cuenta.
+- DESCUENTOS POR LÍNEA: a veces debajo de un producto aparece una línea con monto NEGATIVO ("-$ 8.000", "-$ 5.400") sin código ni cantidad: es una promoción aplicada a ese producto. NUNCA la conviertas en ítem (ni normal ni "voided"): el ítem conserva su cantidad, precio y subtotal completos, y el monto va SUMADO (en positivo) en "discount". Con varias líneas negativas, "discount" es la suma de todas. Así cuadra: suma de subtotales − discount = VALOR A PAGAR. Ejemplo: "4 Und. $ 4.000 $ 16.000" seguido de "-$ 8.000" y VALOR A PAGAR $ 8.000 → un ítem con subtotal 16000 y "discount":8000. Una línea de producto que dice anulado sí es "voided", pero eso no es lo mismo que una línea negativa.
 - "tax" / "discount" / "tip": número si aparecen explícitos, si no null.
 - "timestamp": fecha y hora del ticket en ISO 8601, o null si no hay.
 - Si las imágenes no son un ticket de venta legible, respondé exactamente {"unparseable":true}. No inventes valores que no estén en la imagen.
@@ -127,5 +128,5 @@ export async function tryBedrockVision(
 
   const text = response.output?.message?.content?.find((block) => typeof block.text === "string")?.text;
   const result = text ? parseTicketJson(text) : null;
-  return result === null || isNotASale(result) ? result : reconcileWithTaxSection(result);
+  return result === null || isNotASale(result) ? result : reconcileWithTaxSection(reconcileLineDiscount(result));
 }

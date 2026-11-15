@@ -95,3 +95,34 @@ export function reconcileWithTaxSection(ticket: ParsedTicket): ParsedTicket {
 
   return { ...ticket, total };
 }
+
+/**
+ * Máxima diferencia relativa entre el descuento que leyó el modelo y el que
+ * implican los números impresos para considerarlo una mala lectura de dígitos
+ * (y no un ticket que realmente no cierra).
+ */
+const LINE_DISCOUNT_MISREAD_TOLERANCE = 0.15;
+
+/**
+ * Loggro imprime las promociones como una línea negativa debajo del producto
+ * ("-$ 8.000"). Esa columna Total suele salirse del papel y el monto llega
+ * cortado ("-$ 5."), así que el modelo lo adivina (5000 en vez de 5400, 10400
+ * en vez de 10800) y `checkEconomicCoherence` rechaza una venta real.
+ *
+ * Si el modelo vio un descuento (`discount > 0`) pero los ítems − descuento no
+ * dan el VALOR A PAGAR, el descuento implícito es ítems − total. Solo se acepta
+ * cuando está a ≤ 15 % del leído: eso es una mala lectura de dígitos; una
+ * diferencia mayor es un ítem mal leído y debe seguir fallando. Sin descuento
+ * leído, con propina o con el IVA sumado al total no toca nada.
+ */
+export function reconcileLineDiscount(ticket: ParsedTicket): ParsedTicket {
+  const { discount } = ticket;
+  if (discount === undefined || !(discount > 0) || ticket.tip !== undefined) return ticket;
+
+  const productsSum = ticket.items.filter((item) => !item.voided).reduce((sum, item) => sum + item.subtotal, 0);
+  if (near(productsSum - discount, ticket.total)) return ticket;
+
+  const implied = productsSum - ticket.total;
+  if (implied <= 0 || Math.abs(implied - discount) > implied * LINE_DISCOUNT_MISREAD_TOLERANCE) return ticket;
+  return { ...ticket, discount: implied };
+}

@@ -1,5 +1,5 @@
 import { checkEconomicCoherence } from "../../src/parsing/economicCoherence";
-import { reconcileWithTaxSection, UNATTRIBUTED_DESCRIPTION } from "../../src/parsing/taxSection";
+import { reconcileLineDiscount, reconcileWithTaxSection, UNATTRIBUTED_DESCRIPTION } from "../../src/parsing/taxSection";
 import type { ParsedTicket } from "../../src/parsing/types";
 
 function item(description: string, quantity: number, unitPrice: number, subtotal = quantity * unitPrice) {
@@ -142,5 +142,49 @@ describe("no toca facturas multi-ítem bien leídas", () => {
   test("sin sección de impuestos no se toca nada", () => {
     const input = ticket([item("Medialuna", 2, 900)], 1800);
     expect(reconcileWithTaxSection(input)).toEqual(input);
+  });
+});
+
+describe("descuento por línea de Loggro (casos reales 14-nov Empanadas)", () => {
+  const withDiscount = (items: ParsedTicket["items"], total: number, discount: number, tax?: number, taxBase?: number): ParsedTicket => ({
+    items,
+    total,
+    discount,
+    tax,
+    taxBase,
+    timestamp: "2026-11-14T22:36:46.000Z",
+  });
+  const run = (input: ParsedTicket) => reconcileWithTaxSection(reconcileLineDiscount(input));
+
+  test("monto cortado (4a17c85e): leyó 5000, el impreso es 5400 → descuento implícito 5400", () => {
+    const input = withDiscount(
+      [item("Horneada Caprese", 2, 5400), item("CAPUCHINO VAINILLA", 1, 4900), item("CAFE EN LECHE", 1, 4900), item("Horneada de Pollo", 1, 5400)],
+      20600, 5000, 3289, 17311,
+    );
+    const result = run(input);
+    expect(result.discount).toBe(5400);
+    expect(checkEconomicCoherence(result)).toEqual({ ok: true });
+  });
+
+  test("monto cortado (1da1f489): leyó 10400, el impreso es 10800", () => {
+    const result = run(withDiscount([item("Horneada Caprese", 4, 5400), item("Cristal Sin Gas", 2, 4900)], 20600, 10400, 1724, 9076));
+    expect(result.discount).toBe(10800);
+    expect(checkEconomicCoherence(result)).toEqual({ ok: true });
+  });
+
+  test("descuento bien leído (a3c1ee70): no se toca", () => {
+    const input = withDiscount([item("Tipitaco", 4, 4000)], 8000, 8000, 1277, 6723);
+    expect(run(input)).toEqual(input);
+  });
+
+  test("diferencia grande: no es mala lectura de dígitos, sigue fallando", () => {
+    const result = run(withDiscount([item("A", 1, 10000)], 5000, 2000));
+    expect(result.discount).toBe(2000);
+    expect(checkEconomicCoherence(result).ok).toBe(false);
+  });
+
+  test("sin descuento leído no toca nada", () => {
+    const input = ticket([item("A", 1, 10000)], 5000);
+    expect(reconcileLineDiscount(input)).toEqual(input);
   });
 });
