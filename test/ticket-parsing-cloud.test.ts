@@ -51,7 +51,7 @@ test("el stack sintetiza con las piezas clave del pipeline multi-tenant", () => 
   });
 });
 
-test("Advisor corre cada hora, en dry-run (no guarda asuntos hasta que se apague el interruptor)", () => {
+test("Advisor corre cada hora, ya fuera de dry-run (guarda asuntos de verdad)", () => {
   const app = new cdk.App();
   const stack = new TicketParsingCloudStack(app, "TestStack");
   const template = Template.fromStack(stack);
@@ -59,7 +59,7 @@ test("Advisor corre cada hora, en dry-run (no guarda asuntos hasta que se apague
   template.resourceCountIs("AWS::Events::Rule", 1);
   template.hasResourceProperties("AWS::Events::Rule", { ScheduleExpression: "rate(1 hour)" });
   template.hasResourceProperties("AWS::Lambda::Function", {
-    Environment: { Variables: { ADVISOR_ENABLED: "true", ADVISOR_DRY_RUN: "true" } },
+    Environment: { Variables: { ADVISOR_ENABLED: "true", ADVISOR_DRY_RUN: "false" } },
     Timeout: 300,
   });
 

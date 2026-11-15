@@ -105,12 +105,14 @@ describe("heartbeat entrega comandos", () => {
     mockResolveAgent.mockResolvedValue({ tenantId: "t1", agentId: "a1" });
     mockDdbSend
       .mockResolvedValueOnce({})
-      .mockResolvedValueOnce({ Items: [{ commandId: "1700000000001-aaaaaa", scriptId: "printers", status: "pending", createdAt: "2020-01-01T00:00:00Z" }] });
+      .mockResolvedValueOnce({ Items: [{ commandId: "1700000000001-aaaaaa", scriptId: "printers", status: "pending", createdAt: "2020-01-01T00:00:00Z" }] })
+      .mockResolvedValueOnce({}); // lectura de la versión OTA global: sin versión deseada
 
     const result = await heartbeatHandler(heartbeatEvent());
 
     expect(result.statusCode).toBe(204);
-    expect(mockDdbSend).toHaveBeenCalledTimes(2);
+    // El pedido viejo se descarta sin marcarlo entregado: solo 3 lecturas, ninguna escritura.
+    expect(mockDdbSend).toHaveBeenCalledTimes(3);
   });
 
   test("si falla leer los comandos, el heartbeat igual responde 204", async () => {
