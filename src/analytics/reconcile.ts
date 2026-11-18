@@ -16,7 +16,7 @@ export type ReconTicket = Pick<
   TicketRecord,
   "tenantId" | "ticketId" | "capturedAt" | "port" | "agentId" | "status" | "parsedBy" | "items" | "total" | "tax" | "discount" | "tip"
 > &
-  Partial<Pick<TicketRecord, "docType" | "customerName" | "customerId" | "purchaseOrder" | "paymentDueDate" | "paymentMethod" | "sellerId" | "sellerName">>;
+  Partial<Pick<TicketRecord, "docType" | "referencedDocument" | "customerName" | "customerId" | "purchaseOrder" | "paymentDueDate" | "paymentMethod" | "sellerId" | "sellerName">>;
 
 /** Estados cuya venta debe contar en las estadísticas. */
 const COUNTABLE = new Set<TicketRecord["status"]>(["parsed", "needs_review"]);
@@ -55,6 +55,7 @@ export function analyticsInputsFromTicket(
       tip: ticket.tip,
       timestamp: ticket.capturedAt,
       docType: ticket.docType,
+      referencedDocument: ticket.referencedDocument,
       customerName: ticket.customerName,
       customerId: ticket.customerId,
       purchaseOrder: ticket.purchaseOrder,

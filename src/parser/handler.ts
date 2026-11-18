@@ -10,6 +10,7 @@ import { tryBedrockVision } from "../parsing/bedrockVision.js";
 import { checkEconomicCoherence } from "../parsing/economicCoherence.js";
 import { extractRasterTiles, looksRasterDominant, readEscpos } from "../parsing/escpos.js";
 import { getParser } from "../parsing/registry.js";
+import { parseCreditNotePdfText } from "../parsing/creditNotePdf.js";
 import { decodeXmlBytes, parseUblInvoice, readUblIdentity, ublDedupHash } from "../parsing/ubl.js";
 import type { ParsedTicket } from "../parsing/types.js";
 import { ddb, dedupKey, RAW_BUCKET, sellerKey, ticketKey, ticketStatusGsiKey, TICKETS_TABLE } from "../shared/dynamo.js";
@@ -128,6 +129,11 @@ async function parseTicket(message: ParseJob): Promise<void> {
     await reprocessUblInvoice(message);
     return;
   }
+  // Igual la nota crédito leída del texto de su PDF: determinística, con el vendedor ya incluido.
+  if (message.rawKind === "pdfnote") {
+    await reprocessCreditNotePdf(message);
+    return;
+  }
 
   const parserId = tenant.portParsers?.[message.port] ?? tenant.parserId;
   const parser = getParser(parserId);
@@ -244,7 +250,8 @@ async function reprocessUblInvoice(message: ParseJob): Promise<void> {
     return;
   }
   // El vendedor no viene en el XML: si el PDF de esta factura ya llegó, se une acá.
-  const seller = await findSellerForInvoice(message.tenantId, xml);
+  // Una nota crédito hereda el de la factura que corrige (así lo restado queda en el mismo vendedor).
+  const seller = await findSellerForInvoice(message.tenantId, xml, result.ticket.referencedDocument);
   if (seller) {
     result.ticket.sellerId = seller.sellerId;
     result.ticket.sellerName = seller.sellerName;
@@ -252,18 +259,41 @@ async function reprocessUblInvoice(message: ParseJob): Promise<void> {
   await markParsed(message, result.ticket, "deterministic", "parsed");
 }
 
+/**
+ * Una nota crédito cuyo documento es el texto de su PDF (ver `parsing/creditNotePdf.ts`).
+ * Si los montos no cierran con los totales impresos queda `failed` con el motivo a la vista,
+ * como una factura XML que no cierra: no se guarda una cifra dudosa.
+ */
+async function reprocessCreditNotePdf(message: ParseJob): Promise<void> {
+  const raw = await s3.send(new GetObjectCommand({ Bucket: RAW_BUCKET, Key: message.rawS3Key }));
+  const text = Buffer.from((await raw.Body?.transformToByteArray()) ?? new Uint8Array()).toString("utf-8");
+  const result = parseCreditNotePdfText(text);
+  if (result.kind !== "credit_note") {
+    await markFailed(message, result.reason);
+    return;
+  }
+  await markParsed(message, result.ticket, "deterministic", "parsed");
+}
+
 /** El vendedor que dejó el PDF de la factura de este XML, o `undefined` si el PDF no llegó (todavía). */
-async function findSellerForInvoice(tenantId: string, xml: string): Promise<SellerRecord | undefined> {
+async function findSellerForInvoice(tenantId: string, xml: string, referencedDocument?: string): Promise<SellerRecord | undefined> {
   const identity = readUblIdentity(xml);
   if ("error" in identity) return undefined;
-  const found = await ddb.send(
-    new GetCommand({
-      TableName: TICKETS_TABLE,
-      Key: sellerKey(tenantId, ublDedupHash(identity.issuerId, identity.documentNumber)),
-      ConsistentRead: true,
-    }),
-  );
-  return found.Item as SellerRecord | undefined;
+  // Una nota crédito trae su propio vendedor en su PDF (que puede ser distinto al de
+  // la factura); si ese PDF no llegó, hereda el de la factura que corrige.
+  const candidates = [identity.documentNumber];
+  if (identity.kind === "credit_note" && referencedDocument) candidates.push(referencedDocument);
+  for (const documentNumber of candidates) {
+    const found = await ddb.send(
+      new GetCommand({
+        TableName: TICKETS_TABLE,
+        Key: sellerKey(tenantId, ublDedupHash(identity.issuerId, documentNumber)),
+        ConsistentRead: true,
+      }),
+    );
+    if (found.Item) return found.Item as SellerRecord;
+  }
+  return undefined;
 }
 
 /**
@@ -340,7 +370,7 @@ function coherentOrNull(candidate: ParsedTicket | null): { ticket: ParsedTicket 
 }
 
 /** Campos que solo traen las facturas electrónicas: se escriben únicamente cuando el parseo los encontró. */
-const OPTIONAL_STRING_FIELDS = ["documentNumber", "docType", "customerName", "customerId", "purchaseOrder", "paymentDueDate", "paymentMethod", "sellerId", "sellerName"] as const;
+const OPTIONAL_STRING_FIELDS = ["documentNumber", "docType", "referencedDocument", "customerName", "customerId", "purchaseOrder", "paymentDueDate", "paymentMethod", "sellerId", "sellerName"] as const;
 
 /**
  * Escribe el resultado del parseo. En el camino automático (`onlyIfPending`) la

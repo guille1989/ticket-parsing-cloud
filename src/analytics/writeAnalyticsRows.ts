@@ -67,6 +67,7 @@ export function buildAnalyticsBody(ctx: AnalyticsTicketContext, parsed: ParsedTi
       // Solo facturas electrónicas (null en el resto). `docType` por defecto
       // "sale": todo lo que llega acá hoy es una venta.
       docType: parsed.docType ?? "sale",
+      referencedDocument: parsed.referencedDocument ?? null,
       customerName: parsed.customerName ?? null,
       customerId: parsed.customerId ?? null,
       purchaseOrder: parsed.purchaseOrder ?? null,

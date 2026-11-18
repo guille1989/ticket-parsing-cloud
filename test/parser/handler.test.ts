@@ -663,6 +663,60 @@ describe("factura electrónica — rawKind ubl", () => {
     expect(update.ExpressionAttributeValues[":reason"]).toMatch(/documento soporte/);
   });
 
+  test("una nota crédito (XML) llega a parsed en NEGATIVO, ligada a su factura", async () => {
+    mockGetTenant.mockResolvedValue(validTenant);
+    s3Xml("nota-credito-NE18430.xml");
+    mockDdbSend.mockResolvedValue({});
+
+    await handler({ Records: [streamRecord("INSERT", xmlRecord())] });
+
+    const values = ticketUpdate().ExpressionAttributeValues;
+    expect(values[":status"]).toBe("parsed");
+    expect(values[":total"]).toBe(-180000);
+    expect(values[":docType"]).toBe("credit_note");
+    expect(values[":referencedDocument"]).toBe("FVA38091");
+    expect(values[":items"][0]).toMatchObject({ quantity: -5, subtotal: -180000 });
+  });
+
+  describe("nota crédito leída del PDF — rawKind pdfnote", () => {
+    const noteRecord = () => pendingTicket({ rawKind: "pdfnote", rawS3Key: "tenants/t1/tk1.txt" });
+    const s3Text = (text: string) =>
+      mockS3Send.mockResolvedValue({ Body: { transformToByteArray: async () => new Uint8Array(Buffer.from(text, "utf-8")) } });
+    const note = (file: string) => readFileSync(join(process.cwd(), "fixtures", "ubl", file), "utf-8");
+
+    test("la NE1846 llega a parsed, sin Bedrock, con su vendedor y la factura que corrige", async () => {
+      process.env.BEDROCK_MODEL_ID = "test-model";
+      mockGetTenant.mockResolvedValue({ ...validTenant, parserId: "no-existe" });
+      s3Text(note("nota-credito-NE1846.txt"));
+      mockDdbSend.mockResolvedValue({});
+
+      await handler({ Records: [streamRecord("INSERT", noteRecord())] });
+
+      expect(mockBedrockSend).not.toHaveBeenCalled();
+      const values = ticketUpdate().ExpressionAttributeValues;
+      expect(values[":status"]).toBe("parsed");
+      expect(values[":parsedBy"]).toBe("deterministic");
+      expect(values[":total"]).toBe(-890400);
+      expect(values[":items"]).toHaveLength(3);
+      expect(values[":docType"]).toBe("credit_note");
+      expect(values[":documentNumber"]).toBe("NE1846");
+      expect(values[":referencedDocument"]).toBe("FVA38573");
+      expect(values[":sellerName"]).toBe("FERNANDEZ ROJAS MARIA CLAUDIA");
+    });
+
+    test("una nota cuyos montos no cierran queda failed con el motivo, sin cifras dudosas", async () => {
+      mockGetTenant.mockResolvedValue(validTenant);
+      s3Text(note("nota-credito-NE1846.txt").replace("601,800.00", "999,999.00"));
+      mockDdbSend.mockResolvedValue({});
+
+      await handler({ Records: [streamRecord("INSERT", noteRecord())] });
+
+      const update = mockDdbSend.mock.calls[0][0].input;
+      expect(update.ExpressionAttributeValues[":status"]).toBe("failed");
+      expect(update.ExpressionAttributeValues[":reason"]).toMatch(/líneas suman/);
+    });
+  });
+
   test("los tickets que no son facturas no llevan documentNumber en el update", async () => {
     mockGetTenant.mockResolvedValue(validTenant);
     mockS3Send.mockResolvedValue({ Body: { transformToString: async () => VALID_TICKET_TEXT } });

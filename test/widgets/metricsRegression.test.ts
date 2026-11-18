@@ -119,16 +119,21 @@ test("un ticket descartado o fallido nunca cuenta en las métricas por defecto",
   expect(query("total")).toEqual([{ value: 10 }]);
 });
 
-test("solo las ventas cuentan: una compra o nota crédito no suma, y las filas sin docType (anteriores al campo) sí", () => {
+test("las compras no cuentan; las notas crédito restan en las sumas y no cuentan como ventas; las filas sin docType (anteriores al campo) son ventas", () => {
   const ticket: ParsedTicket = { total: 10, timestamp: "2026-07-01T12:00:00.000Z", items: [{ description: "Agua", quantity: 1, unitPrice: 10, subtotal: 10 }] };
   addTicket("legacy", ticket); // docType NULL: fila escrita antes de existir el campo
   addTicket("venta", { ...ticket, docType: "sale" });
   addTicket("compra", { ...ticket, total: 500, docType: "purchase" });
-  addTicket("nota", { ...ticket, total: 700, docType: "credit_note" });
+  // Una nota crédito se guarda en negativo: devolvieron 4 de las 20 vendidas.
+  addTicket("nota", { ...ticket, total: -4, docType: "credit_note", items: [{ description: "Agua", quantity: -1, unitPrice: 10, subtotal: -4 }] });
 
-  expect(query("total")).toEqual([{ value: 20 }]);
+  // Las sumas quedan netas: 10 + 10 − 4.
+  expect(query("total")).toEqual([{ value: 16 }]);
+  expect(query("subtotal", "sum", { groupBy: "description" })).toEqual([{ label: "Agua", value: 16 }]);
+  expect(query("quantity")).toEqual([{ value: 1 }]);
+  // Pero la nota no es una venta: ni se cuenta ni mueve el ticket promedio.
   expect(query("event_count")).toEqual([{ value: 2 }]);
-  expect(query("subtotal", "sum", { groupBy: "description" })).toEqual([{ label: "Agua", value: 20 }]);
+  expect(query("total", "avg")).toEqual([{ value: 10, sample_count: 2 }]);
 });
 
 test("agrupar por medio de pago suma cada ticket una sola vez (aunque tenga varios ítems) y deja sin dato a los viejos", () => {

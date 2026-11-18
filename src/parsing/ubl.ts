@@ -34,6 +34,10 @@ export interface UblIdentity {
   /** NIT de quien emite; junto con el número identifica el documento de forma única. */
   issuerId: string;
   typeCode: string | undefined;
+  /** `credit_note` si la raíz es `CreditNote` (se resta de las ventas); `invoice` en cualquier otro caso. */
+  kind: "invoice" | "credit_note";
+  /** Solo notas crédito: número de la factura que corrige (`BillingReference`), si lo trae. */
+  referencedDocument?: string;
 }
 
 /**
@@ -133,7 +137,30 @@ export function readUblIdentity(xml: string): UblIdentity | { error: string } {
   const issuerId = partyId(child(root, "AccountingSupplierParty"));
   if (!documentNumber) return { error: "el XML no trae el número de documento (cbc:ID)" };
   if (!issuerId) return { error: "el XML no trae el NIT del emisor" };
-  return { documentNumber, issuerId, typeCode: textOf(child(root, "InvoiceTypeCode")) };
+  const kind = root.name === "CreditNote" ? "credit_note" : "invoice";
+  const identity: UblIdentity = {
+    documentNumber,
+    issuerId,
+    typeCode: textOf(child(root, "InvoiceTypeCode")) ?? textOf(child(root, "CreditNoteTypeCode")),
+    kind,
+  };
+  const referencedDocument = kind === "credit_note" ? readReferencedDocument(root) : undefined;
+  if (referencedDocument) identity.referencedDocument = referencedDocument;
+  return identity;
+}
+
+/**
+ * Número de la factura que corrige una nota crédito. La DIAN lo pide en
+ * `BillingReference/InvoiceDocumentReference/ID`; si el ERP trae varias
+ * referencias se toma la primera. `cbc:UUID` (el CUFE) no se usa: el vendedor
+ * y los duplicados se encuentran por número de documento.
+ */
+function readReferencedDocument(root: XmlNode): string | undefined {
+  for (const reference of children(root, "BillingReference")) {
+    const id = cleanText(textOf(pathTo(reference, "InvoiceDocumentReference", "ID")), 80);
+    if (id) return id;
+  }
+  return undefined;
 }
 
 function toIsoTimestamp(issueDate: string, issueTime: string | undefined): string | undefined {
@@ -147,9 +174,9 @@ function round2(value: number): number {
   return Math.round(value * 100) / 100;
 }
 
-function parseLine(line: XmlNode): ParsedItem | { error: string } {
+function parseLine(line: XmlNode, quantityTag: string): ParsedItem | { error: string } {
   const description = textOf(pathTo(line, "Item", "Description")) ?? textOf(pathTo(line, "Item", "Name"));
-  const quantity = amount(child(line, "InvoicedQuantity"));
+  const quantity = amount(child(line, quantityTag));
   const subtotal = amount(child(line, "LineExtensionAmount"));
   if (!description) return { error: "una línea de la factura no tiene descripción" };
   if (quantity === undefined || quantity <= 0) return { error: `cantidad inválida en "${description}"` };
@@ -169,38 +196,42 @@ export function parseUblInvoice(xml: string): UblResult {
   const root = parseDocument(xml);
   if (isError(root)) return { kind: "invalid", reason: `XML inválido: ${root.error}` };
 
-  if (root.name === "CreditNote") {
-    return { kind: "not-sale", reason: "el documento es una nota crédito (aún no se restan de las ventas)" };
-  }
   if (root.name === "DebitNote") {
     return { kind: "not-sale", reason: "el documento es una nota débito (aún no se suman a las ventas)" };
   }
-  if (root.name !== "Invoice") {
+  if (root.name !== "Invoice" && root.name !== "CreditNote") {
     return { kind: "not-sale", reason: `el XML no es una factura (elemento raíz <${root.name}>)` };
   }
+  // Una nota crédito corrige una venta ya emitida (devolución, anulación, rebaja):
+  // se guarda con los montos en NEGATIVO para que cualquier suma ya quede neta.
+  const isCreditNote = root.name === "CreditNote";
+  const sign = isCreditNote ? -1 : 1;
 
-  const typeCode = textOf(child(root, "InvoiceTypeCode"));
-  if (typeCode === "05") {
-    return { kind: "not-sale", reason: "el documento es un documento soporte (una compra del negocio), no una venta" };
+  if (!isCreditNote) {
+    const typeCode = textOf(child(root, "InvoiceTypeCode"));
+    if (typeCode === "05") {
+      return { kind: "not-sale", reason: "el documento es un documento soporte (una compra del negocio), no una venta" };
+    }
+    if (!typeCode || !SALE_TYPE_CODES.has(typeCode)) {
+      return { kind: "not-sale", reason: `tipo de documento no soportado como venta (InvoiceTypeCode ${typeCode ?? "ausente"})` };
+    }
   }
-  if (!typeCode || !SALE_TYPE_CODES.has(typeCode)) {
-    return { kind: "not-sale", reason: `tipo de documento no soportado como venta (InvoiceTypeCode ${typeCode ?? "ausente"})` };
-  }
+  const what = isCreditNote ? "la nota crédito" : "la factura";
 
   const documentNumber = textOf(child(root, "ID"));
   const issueDate = textOf(child(root, "IssueDate"));
-  if (!documentNumber) return { kind: "invalid", reason: "la factura no trae número (cbc:ID)" };
-  if (!issueDate) return { kind: "invalid", reason: "la factura no trae fecha de emisión" };
+  if (!documentNumber) return { kind: "invalid", reason: `${what} no trae número (cbc:ID)` };
+  if (!issueDate) return { kind: "invalid", reason: `${what} no trae fecha de emisión` };
   const timestamp = toIsoTimestamp(issueDate, textOf(child(root, "IssueTime")));
   if (!timestamp) return { kind: "invalid", reason: `fecha de emisión inválida (${issueDate})` };
 
   const items: ParsedItem[] = [];
-  for (const line of children(root, "InvoiceLine")) {
-    const item = parseLine(line);
+  for (const line of children(root, isCreditNote ? "CreditNoteLine" : "InvoiceLine")) {
+    const item = parseLine(line, isCreditNote ? "CreditedQuantity" : "InvoicedQuantity");
     if ("error" in item) return { kind: "invalid", reason: item.error };
     items.push(item);
   }
-  if (items.length === 0) return { kind: "invalid", reason: "la factura no tiene líneas" };
+  if (items.length === 0) return { kind: "invalid", reason: `${what} no tiene líneas` };
 
   const totals = child(root, "LegalMonetaryTotal");
   const lineExtension = amount(child(totals, "LineExtensionAmount"));
@@ -234,19 +265,24 @@ export function parseUblInvoice(xml: string): UblResult {
   }
 
   const ticket: ParsedTicket = {
-    items,
+    // El precio unitario queda positivo: lo negativo es la cantidad y el importe.
+    items: isCreditNote ? items.map((item) => ({ ...item, quantity: -item.quantity, subtotal: -item.subtotal })) : items,
     // La venta es lo facturado, antes de descontar anticipos ya cobrados.
-    total: round2(payable + prepaid),
+    total: round2(sign * (payable + prepaid)),
     timestamp,
     documentNumber,
-    docType: "sale",
+    docType: isCreditNote ? "credit_note" : "sale",
     ...readCustomer(root),
   };
+  if (isCreditNote) {
+    const referencedDocument = readReferencedDocument(root);
+    if (referencedDocument) ticket.referencedDocument = referencedDocument;
+  }
   const purchaseOrder = cleanText(textOf(pathTo(root, "OrderReference", "ID")), 80);
   if (purchaseOrder) ticket.purchaseOrder = purchaseOrder;
   const paymentDueDate = readPaymentDueDate(root);
   if (paymentDueDate) ticket.paymentDueDate = paymentDueDate;
-  if (discount > 0) ticket.discount = discount;
-  if (tax > 0) ticket.tax = tax;
+  if (discount > 0) ticket.discount = sign * discount;
+  if (tax > 0) ticket.tax = sign * tax;
   return { kind: "sale", ticket };
 }

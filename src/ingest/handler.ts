@@ -6,6 +6,7 @@ import { PutCommand } from "@aws-sdk/lib-dynamodb";
 import { unmarshall } from "@aws-sdk/util-dynamodb";
 import type { APIGatewayProxyEvent, APIGatewayProxyResult } from "aws-lambda";
 
+import { isCreditNotePdfText } from "../parsing/creditNotePdf.js";
 import { parseInvoicePdfText } from "../parsing/invoicePdf.js";
 import { decodeXmlBytes, readUblIdentity, SALE_TYPE_CODES, ublDedupHash } from "../parsing/ubl.js";
 import { resolveAgentByApiKeyId } from "../shared/agent.js";
@@ -50,14 +51,19 @@ type RawTicketBody =
   | { ticketId: string; port: string; capturedAt: string; rawKind: "text"; rawContent: string }
   | { ticketId: string; port: string; capturedAt: string; rawKind: "escpos" | "ubl" | "pdftext"; rawContent: Buffer };
 
-/** Lo que sí se guarda como ticket; el texto de un PDF de factura nunca llega a S3 ni a la tabla de tickets. */
-type TicketRawKind = Exclude<RawTicketBody["rawKind"], "pdftext">;
+/**
+ * Lo que sí se guarda como ticket. El texto del PDF de una FACTURA nunca llega a S3 ni a
+ * la tabla de tickets (solo aporta el vendedor), pero el de una NOTA CRÉDITO sí: ahí el PDF
+ * es la fuente de la nota (`"pdfnote"`), porque el ERP no garantiza dejar su XML.
+ */
+type TicketRawKind = Exclude<RawTicketBody["rawKind"], "pdftext"> | "pdfnote";
 
-const RAW_EXTENSION = { text: "txt", escpos: "escpos", ubl: "xml" } as const;
+const RAW_EXTENSION = { text: "txt", escpos: "escpos", ubl: "xml", pdfnote: "txt" } as const;
 const RAW_CONTENT_TYPE = {
   text: "text/plain; charset=utf-8",
   escpos: "application/octet-stream",
   ubl: "application/xml",
+  pdfnote: "text/plain; charset=utf-8",
 } as const;
 
 // `ticketId` termina siendo parte de la key de S3 (`tenants/<id>/<ticketId>.<ext>`)
@@ -273,10 +279,21 @@ export async function handler(event: APIGatewayProxyEvent): Promise<APIGatewayPr
 
   // El PDF de una factura no es un ticket: solo aporta el vendedor de una factura
   // que llega por su XML. Se resuelve aparte y no toca S3 ni la cola de parseo.
+  // La NOTA CRÉDITO sí es un documento que cambia las ventas: además de dejar su vendedor
+  // (por si su XML llega antes que el PDF), se guarda como ticket (`pdfnote`).
+  let noteIdentity: { documentNumber: string; issuerId: string } | undefined;
   if (validBody.rawKind === "pdftext") {
-    return handleInvoicePdfText(tenantId, validBody.port, ticketId, validBody.rawContent as Buffer);
+    const pdfText = (validBody.rawContent as Buffer).toString("utf-8");
+    if (!isCreditNotePdfText(pdfText)) {
+      return handleInvoicePdfText(tenantId, validBody.port, ticketId, validBody.rawContent as Buffer);
+    }
+    const sellerResult = await handleInvoicePdfText(tenantId, validBody.port, ticketId, validBody.rawContent as Buffer);
+    if (sellerResult.statusCode !== 202) return sellerResult;
+    const identity = parseInvoicePdfText(pdfText);
+    if (identity.kind !== "invoice") return sellerResult;
+    noteIdentity = { documentNumber: identity.documentNumber, issuerId: identity.issuerId };
   }
-  const rawKind = validBody.rawKind as TicketRawKind;
+  const rawKind: TicketRawKind = validBody.rawKind === "pdftext" ? "pdfnote" : validBody.rawKind;
   const rawS3Key = `tenants/${tenantId}/${ticketId}.${RAW_EXTENSION[rawKind]}`;
 
   // Una factura electrónica se identifica por número + emisor (ver
@@ -290,7 +307,8 @@ export async function handler(event: APIGatewayProxyEvent): Promise<APIGatewayPr
     if ("error" in identity) {
       return { statusCode: 400, body: JSON.stringify({ error: `XML de factura inválido: ${identity.error}` }) };
     }
-    if (!identity.typeCode || !SALE_TYPE_CODES.has(identity.typeCode)) {
+    // Una nota crédito corrige una venta: se acepta (el parser la guarda en negativo).
+    if (identity.kind !== "credit_note" && (!identity.typeCode || !SALE_TYPE_CODES.has(identity.typeCode))) {
       console.log(
         `[ingest] documento ignorado, no es una venta: tenant=${tenantId} port=${validBody.port} ` +
           `documento=${identity.documentNumber} tipo=${identity.typeCode ?? "ausente"}`,
@@ -298,6 +316,10 @@ export async function handler(event: APIGatewayProxyEvent): Promise<APIGatewayPr
       return { statusCode: 202, body: JSON.stringify({ ticketId, ignored: true }) };
     }
     dedupHash = ublDedupHash(identity.issuerId, identity.documentNumber);
+    dedupTtlSeconds = DEDUP_UBL_WINDOW_SECONDS;
+  } else if (rawKind === "pdfnote" && noteIdentity) {
+    // Misma huella que el XML de la misma nota: llegue primero el XML o el PDF, solo se registra una.
+    dedupHash = ublDedupHash(noteIdentity.issuerId, noteIdentity.documentNumber);
     dedupTtlSeconds = DEDUP_UBL_WINDOW_SECONDS;
   } else {
     // Hash sobre agente + puerto + contenido crudo: dos tickets del mismo puerto

@@ -126,11 +126,13 @@ export interface TicketRecord {
    * una factura electrónica de la DIAN (ver `parsing/ubl.ts`). Un PDF de factura
    * nunca es un ticket: no se guarda y solo aporta el vendedor (`SellerRecord`).
    */
-  rawKind?: "text" | "escpos" | "ubl";
+  rawKind?: "text" | "escpos" | "ubl" | "pdfnote";
   /** Solo facturas electrónicas: el número de la factura, ej. "FVA38267". */
   documentNumber?: string;
   /** Ver `DocumentType`. Ausente = `"sale"`. */
   docType?: DocumentType;
+  /** Solo notas crédito: la factura que corrigen — ver `ParsedTicket.referencedDocument`. */
+  referencedDocument?: string;
   /** Solo facturas electrónicas — ver `ParsedTicket`. */
   customerName?: string;
   customerId?: string;
@@ -201,7 +203,7 @@ export interface ParseJobMessage {
   /** Ver `TicketRecord.agentId`. */
   agentId?: string;
   /** Ver `TicketRecord.rawKind`. Ausente = `"text"`. */
-  rawKind?: "text" | "escpos" | "ubl";
+  rawKind?: "text" | "escpos" | "ubl" | "pdfnote";
 }
 
 /**

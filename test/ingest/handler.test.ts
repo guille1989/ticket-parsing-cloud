@@ -644,6 +644,18 @@ describe("factura electrónica (rawEncoding ubl)", () => {
     expect(mockDdbSend).not.toHaveBeenCalled();
   });
 
+  test("nota crédito: se acepta (el parser la guarda en negativo), no se ignora", async () => {
+    mockResolveTenantByApiKeyId.mockResolvedValue(validTenant);
+    mockS3Send.mockResolvedValue({});
+    mockDdbSend.mockResolvedValue({});
+
+    const result = await handler(eventWith("key1", xmlBody("nota-credito-NE18430.xml")));
+
+    expect(result.statusCode).toBe(202);
+    expect(JSON.parse(result.body)).toEqual({ ticketId: VALID_BODY.ticketId });
+    expect(mockS3Send).toHaveBeenCalledTimes(1);
+  });
+
   test("XML que no se puede leer: 400", async () => {
     mockResolveTenantByApiKeyId.mockResolvedValue(validTenant);
     const { rawText: _drop, ...bodyNoText } = VALID_BODY;
@@ -721,9 +733,50 @@ describe("PDF de factura (rawEncoding pdftext) — vendedor", () => {
     expect(sellerSk.replace("SELLER#", "")).toBe(dedupSk.replace("DEDUP#", ""));
   });
 
-  test("una nota crédito se ignora con 202 y no escribe nada", async () => {
+  test("una nota crédito guarda su propio vendedor bajo el número de la nota", async () => {
     mockResolveTenantByApiKeyId.mockResolvedValue(validTenant);
-    const text = pdfText("900528724 INDUSTRIA ALIMENTICIA ALAMO SAS").replace("FACTURA ELECTRONICA DE VENTA", "Nota Credito de la Factura Electronica");
+    mockDdbSend.mockResolvedValue({});
+    const text = pdfText("66760465      FERNANDEZ ROJAS MARIA CLAUDIA     ")
+      .replace("FACTURA ELECTRONICA DE VENTA", "Nota Credito de la Factura Electronica")
+      .replace("Numero: FVA38267", "Nt_CRD: NE1846");
+
+    mockS3Send.mockResolvedValue({});
+
+    const result = await handler(eventWith("key1", pdfBody(text)));
+
+    // El ERP puede no dejar el XML de la nota: el texto de su PDF se guarda como ticket (`pdfnote`).
+    expect(result.statusCode).toBe(202);
+    expect(JSON.parse(result.body)).toEqual({ ticketId: VALID_BODY.ticketId });
+    const puts = mockDdbSend.mock.calls.map((c) => c[0].input.Item);
+    expect(puts[0]).toMatchObject({ documentNumber: "NE1846", sellerId: "66760465" }); // SELLER#, por si su XML llega primero
+    expect(puts[1].sk).toMatch(/^DEDUP#[0-9a-f]{64}$/);
+    expect(puts[2]).toMatchObject({ rawKind: "pdfnote", status: "pending" });
+    expect(mockS3Send).toHaveBeenCalledTimes(1);
+    expect(mockS3Send.mock.calls[0][0].input.Key).toMatch(/\.txt$/);
+  });
+
+  test("la nota por PDF y la misma nota por XML comparten huella: la segunda es duplicado", async () => {
+    mockResolveTenantByApiKeyId.mockResolvedValue(validTenant);
+    mockDdbSend.mockResolvedValueOnce({}).mockResolvedValueOnce({}).mockResolvedValueOnce({});
+    mockS3Send.mockResolvedValue({});
+    const text = pdfText("66760465      FERNANDEZ ROJAS MARIA CLAUDIA     ")
+      .replace("FACTURA ELECTRONICA DE VENTA", "Nota Credito de la Factura Electronica")
+      .replace("Numero: FVA38267", "Nt_CRD: NE18430");
+    await handler(eventWith("key1", pdfBody(text)));
+    const pdfHash = mockDdbSend.mock.calls[1][0].input.Item.sk;
+
+    mockDdbSend.mockClear();
+    mockDdbSend.mockResolvedValue({});
+    const { rawText: _drop, ...bodyNoText } = VALID_BODY;
+    const xml = { ...bodyNoText, port: "Carpeta UNFE", rawEncoding: "ubl", rawBase64: readFileSync(join(FIXTURES, "nota-credito-NE18430.xml")).toString("base64") };
+    await handler(eventWith("key1", xml));
+    // Mismo número (NE18430) y mismo emisor (900528724): el marcador del XML tiene la misma clave.
+    expect(mockDdbSend.mock.calls[0][0].input.Item.sk).toBe(pdfHash);
+  });
+
+  test("una nota débito se ignora con 202 y no escribe nada", async () => {
+    mockResolveTenantByApiKeyId.mockResolvedValue(validTenant);
+    const text = pdfText("900528724 INDUSTRIA ALIMENTICIA ALAMO SAS").replace("FACTURA ELECTRONICA DE VENTA", "Nota Debito de la Factura Electronica");
 
     const result = await handler(eventWith("key1", pdfBody(text)));
 

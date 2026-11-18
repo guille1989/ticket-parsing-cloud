@@ -1,4 +1,5 @@
 import {
+  DAILY_AVG_AGGREGATION,
   EVENT_COUNT_FIELD,
   groupByExpression,
   isItemLevelGroupBy,
@@ -13,6 +14,7 @@ import {
   numericColumn,
 } from "./fields.js";
 import type { WidgetRecord } from "../shared/types.js";
+import { SALES_AND_CREDIT_NOTES_FILTER, SALES_ONLY_FILTER } from "../shared/salesFilters.js";
 import { dateFilterError, isDateOnly, normalizeDateFilter } from "./dateFilters.js";
 
 // Deben coincidir con `analyticsDatabaseName`/`analyticsTableName` en
@@ -182,6 +184,12 @@ export function undatedQueryCoverage(filters?: { dateFrom?: string; dateTo?: str
   return { coverageFrom: `${fromYear}-01-01`, lookbackYears: DEFAULT_YEAR_LOOKBACK };
 }
 
+/** Una SUMA (o el promedio diario, que parte de una suma) resta las notas crédito; todo lo demás cuenta solo ventas. */
+function netsCreditNotes(widget: WidgetRecord): boolean {
+  if (widget.metric.field === EVENT_COUNT_FIELD) return false;
+  return widget.metric.aggregation === "sum" || widget.metric.aggregation === DAILY_AVG_AGGREGATION;
+}
+
 function buildWhere(widget: WidgetRecord, timeZone?: string): { whereClause: string; params: string[] } {
   const params: string[] = [widget.tenantId];
   const conditions = ["tenant = ?"];
@@ -225,8 +233,11 @@ function buildWhere(widget: WidgetRecord, timeZone?: string): { whereClause: str
     }
   }
   // Solo ventas. Las filas anteriores al campo no lo traen (NULL = venta).
-  // Cuando se capturen compras o notas crédito, ningún total las mezcla.
-  conditions.push("COALESCE(doctype, 'sale') = 'sale'");
+  // Las compras nunca se mezclan. Las notas crédito (montos en negativo) entran
+  // solo cuando la métrica es una SUMA, para que el total quede neto; un conteo,
+  // un promedio, un máximo o un mínimo las sacaría de quicio (el "ticket
+  // promedio" no es el promedio de ventas y devoluciones juntas).
+  conditions.push(netsCreditNotes(widget) ? SALES_AND_CREDIT_NOTES_FILTER : SALES_ONLY_FILTER);
   if (widget.filters?.port) {
     conditions.push("port = ?");
     params.push(widget.filters.port);

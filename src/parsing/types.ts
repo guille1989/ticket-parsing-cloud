@@ -7,10 +7,10 @@ export interface ParsedItem {
 }
 
 /**
- * Qué representa el documento. Hoy solo se captura `sale`; `purchase`
- * (documento soporte) y `credit_note` están reservados para cuando esos
- * documentos dejen de descartarse. Ausente = `sale`: todo lo capturado antes
- * de este campo (y todo ticket de impresora) es una venta.
+ * Qué representa el documento. `sale` y `credit_note` (nota crédito: resta de
+ * las ventas, con montos negativos) se capturan; `purchase` (documento soporte)
+ * sigue reservado y se descarta. Ausente = `sale`: todo lo capturado antes de
+ * este campo (y todo ticket de impresora) es una venta.
  */
 export type DocumentType = "sale" | "purchase" | "credit_note";
 
@@ -40,6 +40,11 @@ export interface ParsedTicket {
   documentNumber?: string;
   /** Ver `DocumentType`. */
   docType?: DocumentType;
+  /**
+   * Solo notas crédito: número de la factura que corrigen (ej. "FVA38091"). Una
+   * nota crédito se guarda con total, importes y cantidades en negativo.
+   */
+  referencedDocument?: string;
   /** Solo facturas electrónicas: razón social (o nombre) del comprador. */
   customerName?: string;
   /** Solo facturas electrónicas: NIT o cédula del comprador. */

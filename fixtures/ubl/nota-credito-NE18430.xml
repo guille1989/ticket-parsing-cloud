@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CreditNote xmlns="urn:oasis:names:specification:ubl:schema:xsd:CreditNote-2" xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2" xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">
+<cbc:ID>NE18430</cbc:ID>
+<cbc:IssueDate>2026-10-16</cbc:IssueDate>
+<cbc:IssueTime>09:30:00-05:00</cbc:IssueTime>
+<cac:BillingReference>
+<cac:InvoiceDocumentReference>
+<cbc:ID>FVA38091</cbc:ID>
+<cbc:UUID>0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000</cbc:UUID>
+<cbc:IssueDate>2026-10-15</cbc:IssueDate>
+</cac:InvoiceDocumentReference>
+</cac:BillingReference>
+<cac:AccountingSupplierParty>
+<cac:Party>
+<cac:PartyTaxScheme>
+<cbc:RegistrationName>INDUSTRIA ALIMENTICIA ALAMO S.A.S</cbc:RegistrationName>
+<cbc:CompanyID>900528724</cbc:CompanyID>
+</cac:PartyTaxScheme>
+</cac:Party>
+</cac:AccountingSupplierParty>
+<cac:AccountingCustomerParty>
+<cac:Party>
+<cac:PartyTaxScheme>
+<cbc:RegistrationName>CLIENTE DE PRUEBA DOS SAS</cbc:RegistrationName>
+<cbc:CompanyID>900000002</cbc:CompanyID>
+</cac:PartyTaxScheme>
+</cac:Party>
+</cac:AccountingCustomerParty>
+<cac:LegalMonetaryTotal>
+<cbc:LineExtensionAmount currencyID="COP">180000.00</cbc:LineExtensionAmount>
+<cbc:PayableAmount currencyID="COP">180000.00</cbc:PayableAmount>
+</cac:LegalMonetaryTotal>
+<cac:CreditNoteLine>
+<cbc:ID>1</cbc:ID>
+<cbc:CreditedQuantity unitCode="NIU">5.000</cbc:CreditedQuantity>
+<cbc:LineExtensionAmount currencyID="COP">180000.00</cbc:LineExtensionAmount>
+<cac:Item>
+<cbc:Description>AGUA TRATADA 600 ML BALA CON GAS</cbc:Description>
+</cac:Item>
+<cac:Price>
+<cbc:PriceAmount currencyID="COP">36000.00</cbc:PriceAmount>
+</cac:Price>
+</cac:CreditNoteLine>
+</CreditNote>

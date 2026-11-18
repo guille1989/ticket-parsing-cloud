@@ -52,9 +52,72 @@ describe("parseUblInvoice", () => {
     if (result.kind === "not-sale") expect(result.reason).toMatch(/documento soporte/);
   });
 
-  it("no cuenta una nota crédito como venta", () => {
-    const result = parseUblInvoice('<CreditNote xmlns="urn:x"><ID>NC1</ID></CreditNote>');
-    expect(result).toMatchObject({ kind: "not-sale" });
+  describe("notas crédito", () => {
+    // Estructura DIAN UBL 2.1 de una nota crédito, reducida a lo que se lee.
+    function creditNote(overrides: { reference?: string; payable?: string; tax?: string } = {}): string {
+      const reference =
+        overrides.reference ??
+        "<cac:BillingReference><cac:InvoiceDocumentReference><cbc:ID>FVA38091</cbc:ID><cbc:UUID>abc</cbc:UUID></cac:InvoiceDocumentReference></cac:BillingReference>";
+      return `<?xml version="1.0"?>
+<CreditNote xmlns="urn:oasis:names:specification:ubl:schema:xsd:CreditNote-2" xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2" xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">
+<cbc:ID>NE18430</cbc:ID><cbc:IssueDate>2026-10-16</cbc:IssueDate><cbc:IssueTime>09:30:00-05:00</cbc:IssueTime>
+${reference}
+<cac:AccountingSupplierParty><cac:Party><cac:PartyTaxScheme><cbc:RegistrationName>ALAMO</cbc:RegistrationName><cbc:CompanyID>900528724</cbc:CompanyID></cac:PartyTaxScheme></cac:Party></cac:AccountingSupplierParty>
+<cac:AccountingCustomerParty><cac:Party><cac:PartyTaxScheme><cbc:RegistrationName>CLIENTE DE PRUEBA DOS SAS</cbc:RegistrationName><cbc:CompanyID>900000002</cbc:CompanyID></cac:PartyTaxScheme></cac:Party></cac:AccountingCustomerParty>
+${overrides.tax ? `<cac:TaxTotal><cbc:TaxAmount currencyID="COP">${overrides.tax}</cbc:TaxAmount></cac:TaxTotal>` : ""}
+<cac:LegalMonetaryTotal><cbc:LineExtensionAmount currencyID="COP">180000.00</cbc:LineExtensionAmount><cbc:PayableAmount currencyID="COP">${overrides.payable ?? "180000.00"}</cbc:PayableAmount></cac:LegalMonetaryTotal>
+<cac:CreditNoteLine><cbc:ID>1</cbc:ID><cbc:CreditedQuantity unitCode="NIU">5.000</cbc:CreditedQuantity><cbc:LineExtensionAmount currencyID="COP">180000.00</cbc:LineExtensionAmount>
+<cac:Item><cbc:Description>AGUA TRATADA 600 ML BALA CON GAS</cbc:Description></cac:Item><cac:Price><cbc:PriceAmount currencyID="COP">36000.00</cbc:PriceAmount></cac:Price></cac:CreditNoteLine>
+</CreditNote>`;
+    }
+
+    it("la lee como un ticket en negativo ligado a la factura que corrige", () => {
+      const result = parseUblInvoice(creditNote());
+      expect(result.kind).toBe("sale");
+      if (result.kind !== "sale") return;
+      expect(result.ticket).toMatchObject({
+        docType: "credit_note",
+        documentNumber: "NE18430",
+        referencedDocument: "FVA38091",
+        total: -180000,
+        customerName: "CLIENTE DE PRUEBA DOS SAS",
+        timestamp: "2026-10-16T14:30:00.000Z",
+      });
+      // El precio unitario queda positivo; lo negativo es la cantidad y el importe.
+      expect(result.ticket.items).toEqual([
+        { description: "AGUA TRATADA 600 ML BALA CON GAS", quantity: -5, unitPrice: 36000, subtotal: -180000 },
+      ]);
+    });
+
+    it("el impuesto también queda en negativo", () => {
+      const result = parseUblInvoice(creditNote({ tax: "34200.00", payable: "214200.00" }));
+      expect(result.kind).toBe("sale");
+      if (result.kind === "sale") expect(result.ticket).toMatchObject({ tax: -34200, total: -214200 });
+    });
+
+    it("sin referencia a factura no inventa una", () => {
+      const result = parseUblInvoice(creditNote({ reference: "" }));
+      expect(result.kind).toBe("sale");
+      if (result.kind === "sale") expect(result.ticket.referencedDocument).toBeUndefined();
+    });
+
+    it("rechaza una nota cuyo total no cierra", () => {
+      expect(parseUblInvoice(creditNote({ payable: "1.00" }))).toMatchObject({ kind: "invalid" });
+    });
+
+    it("readUblIdentity la distingue de una factura y devuelve la referencia", () => {
+      expect(readUblIdentity(creditNote())).toMatchObject({
+        kind: "credit_note",
+        documentNumber: "NE18430",
+        issuerId: "900528724",
+        referencedDocument: "FVA38091",
+      });
+      expect(readUblIdentity(fixture("fe-erp-38267.xml"))).toMatchObject({ kind: "invoice", typeCode: "01" });
+    });
+  });
+
+  it("no cuenta una nota débito como venta", () => {
+    expect(parseUblInvoice('<DebitNote xmlns="urn:x"><ID>ND1</ID></DebitNote>')).toMatchObject({ kind: "not-sale" });
   });
 
   it("rechaza una factura cuyas líneas no suman lo que declara", () => {
@@ -162,7 +225,7 @@ describe("readUblIdentity", () => {
   it("devuelve número y emisor, iguales en la copia del ERP y en la firmada", () => {
     const erp = readUblIdentity(fixture("fe-erp-38267.xml"));
     const signed = readUblIdentity(fixture("fe-firmada-38267.xml"));
-    expect(erp).toEqual({ documentNumber: "FVA38267", issuerId: "900528724", typeCode: "01" });
+    expect(erp).toEqual({ documentNumber: "FVA38267", issuerId: "900528724", typeCode: "01", kind: "invoice" });
     expect(signed).toEqual(erp);
   });
 
@@ -171,6 +234,7 @@ describe("readUblIdentity", () => {
       documentNumber: "DECS1",
       issuerId: "10000001",
       typeCode: "05",
+      kind: "invoice",
     });
   });
 

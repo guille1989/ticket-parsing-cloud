@@ -1,0 +1,44 @@
+                                             INDUSTRIA ALIMENTICIA ALAMO S.A.S                 +----------------------------------------+
+                                                                                               | Nota Credito de la Factura Electronica |
+                                                     NIT.: 900528724-6                         |                 de Venta               |
+                                                  CRA 36 10 549 BODEGA 5                       +----------------------------------------+
+                                                           YUMBO                               | Nt_CRD: NE1845                         |
+                                               Tel: 3868915 Fax: 3114635661                    | Fecha : 2026-NOV-06 02:05 PM           |
+                                                 contabilidad@alamosas.com                     | Pagina: 001 de 001                     |
+                                                                                               +----------------------------------------+
++---------------------------------------------------------------------------------------------------------------------------------------+
+| Cliente   : CLIENTE DE PRUEBA UNO SAS                                Factura   : FVA38512                                              |
+| Contacto  :                                                         Fecha     : 2026-NOV-04                                           |
+| NIT.      :       900000001-1 Codigo: 900000001                     Fecha Vcto: 2026-DIC-19                                           |
+| Direccion : CALLE FALSA 123                                          Vendedor  : 900528724     INDUSTRIA ALIMENTICIA ALAMO SAS         |
+| Ciudad    : CALI                                                    Forma Pago: CREDITO 45 DIAS                                       |
+| Telefono  : 0000000                                                                                                                   |
+| Fax       :                 Vend: 0001 INDUSTRIA ALIMENTICIA ALAM                                                                     |
+| Email     : cliente1@example.com                                                                                          |
++---------------------------------------------------------------------------------------------------------------------------------------+
+|Reg. I t e m         D e s c r i p c i o n                 Local.     Cantidad U.M MO    Precio_Uni.    Descuento    Valor_Total  Iva% |
++---------------------------------------------------------------------------------------------------------------------------------------+
+|0001 000064          AGUA TRATADA 5 LITROS OMI             001-03    1,428.000 UND 45       3,142.00         0.00   4,486,776.00  0.00 |
+|     TOTAL REGISTROS: 0001     TOTAL CANTIDADES:     1,428.000                                                                         |
++---------------------+---------------------+---------------------+---------------------+---------------------+-------------------------+
+|       TOTAL_BRUTO   |     DSCTO x LINEA   | DSCTO_GLOBAL  0.00% |         SUB-TOTAL   |    VALOR_IMPUESTOS  |            T O T A L    |
+|       4,486,776.00  |               0.00  |               0.00  |       4,486,776.00  |               0.00  |         4,486,776.00    |
++---------------------+---------------------+---------------------+---------------------+---------------------+-------------------------+
+| Valor Letras : CUATRO MILLONES CUATROCIENTOS OCHENTA Y SEIS MIL SETECIENTOS SETENTA Y SEIS PESOS MCTE.                                |
++------------------------------------+---------[ D E T A L L E   D E   I M P U E S T O S ]---------------------+------------------------+
+|Impto.  %      Vlr_Base  Vlr_Impto. |Impto.  %      Vlr_Base  Vlr_Impto. |Impto.  %      Vlr_Base  Vlr_Impto. |Tipo    Valor_Retencion |
+|EXCLUIDO      4,486,776           0 |                                    |                                    |RENTA              0.00 |
+|                                    |                                    |                                    |IVA                0.00 |
+|                                    |                                    |                                    |ICA                0.00 |
+|                                    |                                    |                                    |OTROS              0.00 |
++------------------------------------+------------------------------------+------------------------------------+------------------------+
+| Observacion:  CLIENTE OC CERRADA - SOLICITADA POR COMERCIAL ALEJANDRA YA QUE NO HUBO VEHICULO PARA REALIZAR LA ENTREGA.            |
+| Motivo Devol : 45 DEVOLUCION                                                                                                          |
+Cude: 54b0a6846e7e687718b82909e4286e8d5a43d06c79a1a46fd0d2bde6f14d969f21dc0a9c751487888819d417c5a1c3fe
++---------------------------------------------------------------------------------------------------------------------------------------+
+| SOMOS RESPONSABLES DE IVA                                                                                                             |
+|                    -------------------                   -------------------                   -------------------                    |
+|                         Elaborado                              Aprobado                              Revisado                         |
++---------------------------------------------------------------------------------------------------------------------------------------+
+ Software SIESA 8.5, Fabricante del Software Sistemas de Informacion Empresarial S.A.S. NIT 890.319.193-3
+ Proveedor Tecnologico: Siesa E-Invoicing NIT 890.319.193-3.

@@ -285,6 +285,7 @@ export class TicketParsingCloudStack extends cdk.Stack {
             { name: "paymentmethod", type: "string" },
             { name: "sellerid", type: "string" },
             { name: "sellername", type: "string" },
+            { name: "referenceddocument", type: "string" },
           ],
         },
       },

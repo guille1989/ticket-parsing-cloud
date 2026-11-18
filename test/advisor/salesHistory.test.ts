@@ -16,7 +16,9 @@ describe("buildSalesHistoryQuery", () => {
     expect(sql).toContain("at_timezone(from_iso8601_timestamp(capturedat), 'America/Bogota')");
     expect(sql).toContain("MAX(total) AS total");
     expect(sql).toContain("GROUP BY ticketid, agentid");
-    expect(sql).toContain("COALESCE(doctype, 'sale') = 'sale'");
+    // Ventas y notas crédito (en negativo) se suman netas; solo las ventas cuentan como tickets.
+    expect(sql).toContain("COALESCE(doctype, 'sale') IN ('sale', 'credit_note')");
+    expect(sql).toContain("SUM(is_sale) AS tickets");
     expect(sql).toContain("status IN ('parsed', 'needs_review')");
   });
 

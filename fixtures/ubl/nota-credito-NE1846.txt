@@ -1,0 +1,46 @@
+                                             INDUSTRIA ALIMENTICIA ALAMO S.A.S                 +----------------------------------------+
+                                                                                               | Nota Credito de la Factura Electronica |
+                                                     NIT.: 900528724-6                         |                 de Venta               |
+                                                  CRA 36 10 549 BODEGA 5                       +----------------------------------------+
+                                                           YUMBO                               | Nt_CRD: NE1846                         |
+                                               Tel: 3868915 Fax: 3114635661                    | Fecha : 2026-NOV-07 08:54 AM           |
+                                                 contabilidad@alamosas.com                     | Pagina: 001 de 001                     |
+                                                                                               +----------------------------------------+
++---------------------------------------------------------------------------------------------------------------------------------------+
+| Cliente   : CLIENTE DE PRUEBA DOS SAS                                 Factura   : FVA38573                                              |
+| Contacto  :                                                         Fecha     : 2026-NOV-06                                           |
+| NIT.      :       900000002-6 Codigo: 900000002                     Fecha Vcto: 2026-DIC-21                                           |
+| Direccion : CALLE FALSA 456                                       Vendedor  : 66760465      FERNANDEZ ROJAS MARIA CLAUDIA           |
+| Ciudad    : CALI                                                    Forma Pago: CREDITO 45 DIAS                                       |
+| Telefono  : 0000000                                                                                                                |
+| Fax       :                 Vend: 0060 FERNANDEZ ROJAS MARIA CLAU                                                                     |
+| Email     : cliente2@example.com                                                                                                     |
++---------------------------------------------------------------------------------------------------------------------------------------+
+|Reg. I t e m         D e s c r i p c i o n                 Local.     Cantidad U.M MO    Precio_Uni.    Descuento    Valor_Total  Iva% |
++---------------------------------------------------------------------------------------------------------------------------------------+
+|0001 000222          SUPERTIENDAS CAÑAVERAL 5 LITROS       001-03       40.000 UND 45       3,380.00         0.00     135,200.00  0.00 |
+|0002 000223          SUPERTIENDAS CAÑAVERAL 1 LITRO        001-03      200.000 UND 45         767.00         0.00     153,400.00  0.00 |
+|0003 000234          SUPERTIENDAS CAÑAVERAL 600 ML         001-03      600.000 UND 45       1,003.00         0.00     601,800.00  0.00 |
+|     TOTAL REGISTROS: 0003     TOTAL CANTIDADES:       840.000                                                                         |
++---------------------+---------------------+---------------------+---------------------+---------------------+-------------------------+
+|       TOTAL_BRUTO   |     DSCTO x LINEA   | DSCTO_GLOBAL  0.00% |         SUB-TOTAL   |    VALOR_IMPUESTOS  |            T O T A L    |
+|         890,400.00  |               0.00  |               0.00  |         890,400.00  |               0.00  |           890,400.00    |
++---------------------+---------------------+---------------------+---------------------+---------------------+-------------------------+
+| Valor Letras : OCHOCIENTOS NOVENTA MIL CUATROCIENTOS PESOS MCTE.                                                                      |
++------------------------------------+---------[ D E T A L L E   D E   I M P U E S T O S ]---------------------+------------------------+
+|Impto.  %      Vlr_Base  Vlr_Impto. |Impto.  %      Vlr_Base  Vlr_Impto. |Impto.  %      Vlr_Base  Vlr_Impto. |Tipo    Valor_Retencion |
+|EXCLUIDO        890,400           0 |                                    |                                    |RENTA              0.00 |
+|                                    |                                    |                                    |IVA                0.00 |
+|                                    |                                    |                                    |ICA                0.00 |
+|                                    |                                    |                                    |OTROS              0.00 |
++------------------------------------+------------------------------------+------------------------------------+------------------------+
+| Observacion:  ERROR EN DIGITACION DE ITEM                                                                                             |
+| Motivo Devol : 45 DEVOLUCION                                                                                                          |
+Cude: cf97b5af42c0ded667a74067f933669c5537ea049481fae62a6f7fd3bba6d4172d81b53d5cf04252e0f9a2046deb582c
++---------------------------------------------------------------------------------------------------------------------------------------+
+| SOMOS RESPONSABLES DE IVA                                                                                                             |
+|                    -------------------                   -------------------                   -------------------                    |
+|                         Elaborado                              Aprobado                              Revisado                         |
++---------------------------------------------------------------------------------------------------------------------------------------+
+ Software SIESA 8.5, Fabricante del Software Sistemas de Informacion Empresarial S.A.S. NIT 890.319.193-3
+ Proveedor Tecnologico: Siesa E-Invoicing NIT 890.319.193-3.

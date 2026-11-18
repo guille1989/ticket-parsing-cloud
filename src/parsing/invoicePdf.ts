@@ -26,13 +26,20 @@ function collapse(value: string): string {
 }
 
 export function parseInvoicePdfText(text: string): InvoicePdfResult {
-  // Notas crédito/débito y documentos soporte llevan otro título y no son una venta.
-  if (!/FACTURA\s+ELECTRONICA\s+DE\s+VENTA/i.test(text) || /Nota\s+(Credito|Debito)/i.test(text)) {
+  // La nota crédito de una factura electrónica ("Nota Credito de la Factura
+  // Electronica de Venta") imprime el mismo bloque de cliente y Vendedor, con su
+  // número en "Nt_CRD: NE1845". Se trata igual que una factura: su vendedor se
+  // une al ticket de la nota por ese número.
+  const isCreditNote = /Nota\s+Credito\s+de\s+la\s+Factura/i.test(text);
+  // Notas débito y documentos soporte llevan otro título y no son una venta.
+  if (!isCreditNote && (!/FACTURA\s+ELECTRONICA\s+DE\s+VENTA/i.test(text) || /Nota\s+(Credito|Debito)/i.test(text))) {
     return { kind: "ignored", reason: "el documento no es una factura electrónica de venta" };
   }
 
-  const documentNumber = /Numero\s*:\s*([A-Z]{1,6}\d+)/.exec(text)?.[1];
-  if (!documentNumber) return { kind: "invalid", reason: "no trae el número de factura" };
+  const documentNumber = isCreditNote
+    ? /Nt_CRD\s*:\s*([A-Z]{1,6}\d+)/i.exec(text)?.[1]
+    : /Numero\s*:\s*([A-Z]{1,6}\d+)/.exec(text)?.[1];
+  if (!documentNumber) return { kind: "invalid", reason: `no trae el número de ${isCreditNote ? "nota crédito" : "factura"}` };
 
   // El NIT del emisor está en el encabezado, antes del bloque "Cliente": buscarlo
   // en todo el texto tomaría el del cliente si el del encabezado faltara, y el

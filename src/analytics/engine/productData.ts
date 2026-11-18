@@ -1,4 +1,5 @@
 import { ATHENA_WORKGROUP } from "../../shared/dynamo.js";
+import { SALES_AND_CREDIT_NOTES_FILTER } from "../../shared/salesFilters.js";
 import { isValidTimeZone, localDateExpression } from "../../widgets/fields.js";
 import { runAthenaRows, type AthenaRow } from "../../widgets/athenaQuery.js";
 import type { AthenaQuery } from "../../widgets/queryBuilder.js";
@@ -57,7 +58,7 @@ export function buildProductWindowQuery(tenantId: string, timeZone: string, now:
   let where =
     "tenant = ? AND CAST(year AS VARCHAR) >= CAST(? AS VARCHAR) AND CAST(year AS VARCHAR) <= CAST(? AS VARCHAR) " +
     `AND ${date} >= ? AND ${date} <= ? AND (${date} >= ? OR ${date} <= ?) ` +
-    "AND COALESCE(doctype, 'sale') = 'sale' AND status IN ('parsed', 'needs_review') AND COALESCE(voided, false) = false";
+    `AND ${SALES_AND_CREDIT_NOTES_FILTER} AND status IN ('parsed', 'needs_review') AND COALESCE(voided, false) = false`;
   if (agentId) {
     where += " AND agentid = ?";
     params.push(agentId);
@@ -88,7 +89,7 @@ export function buildProductDatesQuery(tenantId: string, timeZone: string, now: 
   let where =
     "tenant = ? AND CAST(year AS VARCHAR) >= CAST(? AS VARCHAR) AND CAST(year AS VARCHAR) <= CAST(? AS VARCHAR) " +
     `AND ${date} IN (${dates.map(() => "?").join(", ")}) ` +
-    "AND COALESCE(doctype, 'sale') = 'sale' AND status IN ('parsed', 'needs_review') AND COALESCE(voided, false) = false";
+    `AND ${SALES_AND_CREDIT_NOTES_FILTER} AND status IN ('parsed', 'needs_review') AND COALESCE(voided, false) = false`;
   if (agentId) {
     where += " AND agentid = ?";
     params.push(agentId);

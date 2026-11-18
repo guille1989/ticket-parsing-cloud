@@ -1,4 +1,5 @@
 import { ATHENA_WORKGROUP } from "../../shared/dynamo.js";
+import { IS_SALE_FLAG, SALES_AND_CREDIT_NOTES_FILTER } from "../../shared/salesFilters.js";
 import { isValidTimeZone, localDateExpression } from "../../widgets/fields.js";
 import { runAthenaRows, type AthenaRow } from "../../widgets/athenaQuery.js";
 import type { AthenaQuery } from "../../widgets/queryBuilder.js";
@@ -42,12 +43,13 @@ export function buildSalesSlotsQuery(tenantId: string, timeZone: string, now: Da
   const where =
     "tenant = ? AND CAST(year AS VARCHAR) >= CAST(? AS VARCHAR) AND CAST(year AS VARCHAR) <= CAST(? AS VARCHAR) " +
     `AND ${localDateExpression(timeZone)} >= ? ` +
-    "AND COALESCE(doctype, 'sale') = 'sale' AND status IN ('parsed', 'needs_review')";
+    `AND ${SALES_AND_CREDIT_NOTES_FILTER} AND status IN ('parsed', 'needs_review')`;
 
+  // Las ventas se suman netas de notas crédito, pero solo las ventas cuentan como tickets.
   return {
     sql:
-      "SELECT slot_label, agentid, SUM(total) AS sales, COUNT(*) AS tickets FROM (" +
-      `SELECT ticketid, agentid, ${slot} AS slot_label, MAX(total) AS total FROM ${FROM} WHERE ${where} ` +
+      "SELECT slot_label, agentid, SUM(total) AS sales, SUM(is_sale) AS tickets FROM (" +
+      `SELECT ticketid, agentid, ${slot} AS slot_label, MAX(total) AS total, ${IS_SALE_FLAG} AS is_sale FROM ${FROM} WHERE ${where} ` +
       `GROUP BY ticketid, agentid, ${slot}` +
       ") GROUP BY slot_label, agentid ORDER BY slot_label ASC",
     params: [tenantId, String(fromYear), String(toYear), sinceDate],

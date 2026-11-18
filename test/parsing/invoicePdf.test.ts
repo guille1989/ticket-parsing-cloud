@@ -51,9 +51,35 @@ describe("parseInvoicePdfText", () => {
     expect(result).toMatchObject({ kind: "invoice", sellerName: "PELAEZ OTERO NATHALIA" });
   });
 
-  test("una nota crédito (misma carpeta de PDF, otro título) no es una venta", () => {
-    const result = parseInvoicePdfText(invoiceText("900528724 INDUSTRIA ALIMENTICIA ALAMO SAS", { title: "Nota Credito de la Factura Electronica" }));
-    expect(result.kind).toBe("ignored");
+  // Forma real de una nota crédito de Alamo (NE1845/NE1846 de nov-2026), con el cliente cambiado.
+  const creditNoteText = (seller: string, number = "NE1846") =>
+    [
+      "                                             INDUSTRIA ALIMENTICIA ALAMO S.A.S                 +----------------------------------------+",
+      "                                                                                               | Nota Credito de la Factura Electronica |",
+      "                                                     NIT.: 900528724-6                         |                 de Venta               |",
+      `                                                           YUMBO                               | Nt_CRD: ${number}                         |`,
+      "| Cliente   : CLIENTE DE PRUEBA SAS                                   Factura   : FVA38573                                              |",
+      `| Direccion : CR 80 13 A 261 OF 110 CC AQUARELA                       Vendedor  : ${seller} |`,
+      "| Motivo Devol : 45 DEVOLUCION                                                                                                          |",
+    ].join("\n");
+
+  test("una nota crédito se lee igual: su número (Nt_CRD) y su propio vendedor", () => {
+    expect(parseInvoicePdfText(creditNoteText("66760465      FERNANDEZ ROJAS MARIA CLAUDIA     "))).toEqual({
+      kind: "invoice",
+      documentNumber: "NE1846",
+      issuerId: "900528724",
+      sellerId: "66760465",
+      sellerName: "FERNANDEZ ROJAS MARIA CLAUDIA",
+    });
+    expect(parseInvoicePdfText(creditNoteText("900528724     INDUSTRIA ALIMENTICIA ALAMO SAS     ", "NE1845"))).toMatchObject({
+      documentNumber: "NE1845",
+      sellerName: "INDUSTRIA ALIMENTICIA ALAMO SAS",
+    });
+  });
+
+  test("una nota crédito sin su número es inválida; una nota débito sigue ignorada", () => {
+    expect(parseInvoicePdfText(creditNoteText("1 PEPE").replace("Nt_CRD", "Nro"))).toEqual({ kind: "invalid", reason: "no trae el número de nota crédito" });
+    expect(parseInvoicePdfText(invoiceText("1 PEPE", { title: "Nota Debito de la Factura Electronica" })).kind).toBe("ignored");
   });
 
   test("sin vendedor, sin número o sin NIT del emisor es inválido, con el motivo a la vista", () => {

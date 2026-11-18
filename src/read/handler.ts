@@ -24,6 +24,7 @@ function toPublicTicket(item: TicketRecord) {
     tip: item.tip,
     documentNumber: item.documentNumber,
     docType: item.docType ?? "sale",
+    referencedDocument: item.referencedDocument,
     customerName: item.customerName,
     customerId: item.customerId,
     purchaseOrder: item.purchaseOrder,
