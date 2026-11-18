@@ -16,7 +16,7 @@
  */
 import { BedrockRuntimeClient, ConverseCommand, type Message } from "@aws-sdk/client-bedrock-runtime";
 
-import { buildSystemPrompt, buildTools } from "../src/assistant/askHandler.js";
+import { buildSystemBlocks, buildTools } from "../src/assistant/askHandler.js";
 import { classify, evaluateCase, type CaseOutcome, type ToolCall } from "./golden/routingEval.js";
 import { GOLDEN_NOW, GOLDEN_TIME_ZONE, ROUTING_CASES } from "./golden/routingCases.js";
 
@@ -35,7 +35,7 @@ const ONLY = arg("only")?.split(",").map(Number);
 const bedrock = new BedrockRuntimeClient({ region: "us-east-1" });
 
 // Ficha del negocio de prueba: la misma forma que arma loadAskBusinessContext.
-const systemPrompt = buildSystemPrompt(GOLDEN_NOW, GOLDEN_TIME_ZONE, "business", {
+const systemBlocks = buildSystemBlocks(GOLDEN_NOW, GOLDEN_TIME_ZONE, "business", {
   businessName: "Panadería Demo",
   timeZone: GOLDEN_TIME_ZONE,
   branchLabels: ["Sol", "Chapinero", "Centro"],
@@ -50,7 +50,7 @@ async function firstTurnCalls(question: string): Promise<ToolCall[]> {
       const response = await bedrock.send(
         new ConverseCommand({
           modelId: MODEL_ID,
-          system: [{ text: systemPrompt }],
+          system: systemBlocks,
           messages,
           toolConfig: { tools },
           inferenceConfig: { maxTokens: 1024, temperature: 0.3 },

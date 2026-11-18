@@ -1,4 +1,4 @@
-import { BedrockRuntimeClient, ConverseCommand, type ContentBlock, type Message, type Tool } from "@aws-sdk/client-bedrock-runtime";
+import { BedrockRuntimeClient, ConverseCommand, type ContentBlock, type Message, type SystemContentBlock, type Tool } from "@aws-sdk/client-bedrock-runtime";
 import { QueryCommand } from "@aws-sdk/lib-dynamodb";
 import type { APIGatewayProxyResult, APIGatewayProxyWithCognitoAuthorizerEvent } from "aws-lambda";
 
@@ -140,6 +140,34 @@ export function buildSystemPrompt(
   zoneOwner: PromptZoneOwner,
   business: AskBusinessContext,
 ): string {
+  return `${SYSTEM_PROMPT}\n\n${buildDynamicContext(now, timeZone, zoneOwner, business)}`;
+}
+
+/**
+ * Bloques de `system` para Bedrock con prompt caching. Bedrock cachea el prefijo
+ * tools + system hasta el cachePoint: por eso el texto fijo (reglas, igual para todos
+ * los negocios y todos los días) va ANTES y lo variable (ficha del negocio, fecha,
+ * calendario) DESPUÉS. Con `ASSISTANT_PROMPT_CACHE=off` se manda sin cachePoint.
+ */
+export function buildSystemBlocks(
+  now: Date,
+  timeZone: string | undefined,
+  zoneOwner: PromptZoneOwner,
+  business: AskBusinessContext,
+  cache = process.env.ASSISTANT_PROMPT_CACHE !== "off",
+): SystemContentBlock[] {
+  const dynamic = buildDynamicContext(now, timeZone, zoneOwner, business);
+  return cache
+    ? [{ text: SYSTEM_PROMPT }, { cachePoint: { type: "default" } }, { text: dynamic }]
+    : [{ text: `${SYSTEM_PROMPT}\n\n${dynamic}` }];
+}
+
+function buildDynamicContext(
+  now: Date,
+  timeZone: string | undefined,
+  zoneOwner: PromptZoneOwner,
+  business: AskBusinessContext,
+): string {
   const localDate = timeZone
     ? new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(now)
     : now.toISOString().slice(0, 10);
@@ -150,7 +178,7 @@ export function buildSystemPrompt(
     // Las horas son las del local aunque el usuario consulte desde otro país. Sin esta
     // aclaración el modelo "confirmaba" otra zona (le dijo "hora colombiana" a horas de Madrid).
     return (
-      `${SYSTEM_PROMPT}\n\n${contextBlock}\n\nHoy es ${localDate} (zona horaria del negocio: ${timeZone}). ` +
+      `${contextBlock}\n\nHoy es ${localDate} (zona horaria del negocio: ${timeZone}). ` +
       `Todas las fechas y horas de las consultas están en la hora local del negocio (${timeZone}), sin importar desde dónde consulte el usuario. ` +
       `Al nombrar una hora, es la hora del negocio. No conviertas horas a otra zona ni afirmes que están en otra: ` +
       `si el usuario pregunta por otra zona horaria, explicale que las horas están en la del negocio (${timeZone}).
@@ -159,11 +187,11 @@ ${calendar}`
     );
   }
   if (timeZone) {
-    return `${SYSTEM_PROMPT}\n\n${contextBlock}\n\nHoy es ${localDate} (zona horaria del usuario: ${timeZone}). Las fechas y horas de las consultas están en esa zona.
+    return `${contextBlock}\n\nHoy es ${localDate} (zona horaria del usuario: ${timeZone}). Las fechas y horas de las consultas están en esa zona.
 
 ${calendar}`;
   }
-  return `${SYSTEM_PROMPT}\n\n${contextBlock}\n\nHoy es ${localDate} (fecha UTC).
+  return `${contextBlock}\n\nHoy es ${localDate} (fecha UTC).
 
 ${calendar}`;
 }
@@ -1161,6 +1189,20 @@ function validateBody(body: unknown): Validation {
  */
 type ToolCallLog = { name: string; input: unknown; error?: string };
 
+/**
+ * Tokens reales que facturó Bedrock en toda la pregunta (suma de sus turnos). `cacheRead`
+ * son los que salieron del caché (≈10% del precio de entrada) y `cacheWrite` los que lo
+ * llenaron (≈125%): con el caché sano, el grueso de la entrada debería caer en cacheRead.
+ */
+type TokenUsage = { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number };
+
+function addUsage(total: TokenUsage, usage: { inputTokens?: number; outputTokens?: number; cacheReadInputTokens?: number; cacheWriteInputTokens?: number } | undefined): void {
+  total.inputTokens += usage?.inputTokens ?? 0;
+  total.outputTokens += usage?.outputTokens ?? 0;
+  total.cacheReadTokens += usage?.cacheReadInputTokens ?? 0;
+  total.cacheWriteTokens += usage?.cacheWriteInputTokens ?? 0;
+}
+
 function logQa(entry: {
   tenantId: string;
   question: string;
@@ -1168,6 +1210,8 @@ function logQa(entry: {
   toolCalls: ToolCallLog[];
   turns: number;
   historyTurns: number;
+  usage: TokenUsage;
+  latencyMs: number;
 }): void {
   console.log(JSON.stringify({ event: "assistant_qa", timestamp: new Date().toISOString(), ...entry }));
 }
@@ -1212,8 +1256,9 @@ export async function handler(event: APIGatewayProxyWithCognitoAuthorizerEvent):
 
   const modelId = process.env.BEDROCK_MODEL_ID!;
   const now = new Date();
-  const systemPrompt = buildSystemPrompt(now, timeZone, zoneOwner, business);
+  const systemBlocks = buildSystemBlocks(now, timeZone, zoneOwner, business);
   const tools = buildTools();
+  const usage: TokenUsage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
   // Si la UI manda matterId (botón Preguntar), el modelo debe explicar ese aviso
   // con explain_matter: el prefijo no se guarda en el history del cliente.
   const userQuestion = validation.matterId
@@ -1236,7 +1281,7 @@ export async function handler(event: APIGatewayProxyWithCognitoAuthorizerEvent):
       const response = await bedrock.send(
         new ConverseCommand({
           modelId,
-          system: [{ text: systemPrompt }],
+          system: systemBlocks,
           messages,
           toolConfig: { tools },
           // Acotado a propósito (costo/latencia) — sección 10.1 de PROYECTO.md
@@ -1247,6 +1292,7 @@ export async function handler(event: APIGatewayProxyWithCognitoAuthorizerEvent):
         { abortSignal: AbortSignal.timeout(Math.max(1_000, REQUEST_BUDGET_MS - (Date.now() - startedAt))) },
       );
 
+      addUsage(usage, response.usage);
       const outputMessage = response.output?.message;
       if (!outputMessage) {
         return jsonResponse(502, { error: "el modelo no devolvió respuesta" });
@@ -1268,7 +1314,7 @@ export async function handler(event: APIGatewayProxyWithCognitoAuthorizerEvent):
           }
           text = WIDGET_NOT_CREATED_FALLBACK;
         }
-        logQa({ tenantId, question: validation.question, answer: text, toolCalls, turns: turn + 1, historyTurns: validation.history.length });
+        logQa({ tenantId, question: validation.question, answer: text, toolCalls, turns: turn + 1, historyTurns: validation.history.length, usage, latencyMs: Date.now() - startedAt });
         const widgetPart = toolContext.widget ? { widget: toolContext.widget } : {};
         if (!toolContext.report) return jsonResponse(200, { answer: text, ...widgetPart });
         // Si guardar falla, el reporte igual le llega al cliente (descargable en el momento), solo que no queda en "Reportes".

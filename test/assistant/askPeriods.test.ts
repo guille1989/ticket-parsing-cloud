@@ -64,7 +64,7 @@ afterEach(() => {
 test("el prompt lleva el calendario con el día de la semana de hoy y las reglas de fechas", async () => {
   mockBedrockSend.mockResolvedValue(text("ok"));
   await handler(event(ASK));
-  const system = mockBedrockSend.mock.calls[0][0].input.system[0].text as string;
+  const system = joinSystem(mockBedrockSend.mock.calls[0][0].input.system);
   expect(system).toContain("Hoy es jueves 2026-11-12");
   expect(system).toContain("Último fin de semana (sábado y domingo): 2026-11-07 a 2026-11-08");
   expect(system).toContain("Mes pasado completo: 2026-10-01 a 2026-10-31");
@@ -170,3 +170,8 @@ test("build_report: el period de una sección se resuelve a fechas y el KPI se c
   expect(calls[1]).toEqual(expect.arrayContaining(["2026-10-26", "2026-11-01"]));
   expect(toolResult().status).toBeUndefined();
 });
+
+/** Une los bloques de `system` (texto fijo + contexto variable separados por el cachePoint). */
+function joinSystem(blocks: Array<{ text?: string }>): string {
+  return blocks.map((b) => b.text ?? "").filter(Boolean).join("\n\n");
+}

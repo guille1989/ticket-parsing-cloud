@@ -125,6 +125,49 @@ test("history: se antepone a la pregunta nueva en el orden correcto", async () =
   expect(sentMessages[2]).toEqual({ role: "user", content: [{ text: "¿y por producto?" }] });
 });
 
+test("prompt caching: el texto fijo va antes del cachePoint y lo variable (fecha, negocio) después", async () => {
+  mockBedrockSend.mockResolvedValue(textResponse("ok"));
+  await handler(eventWith({ question: "hola" }));
+
+  const system = mockBedrockSend.mock.calls[0][0].input.system;
+  expect(system).toHaveLength(3);
+  expect(system[1]).toEqual({ cachePoint: { type: "default" } });
+  expect(system[0].text).not.toMatch(/Hoy es \d{4}-\d{2}-\d{2}/);
+  expect(system[2].text).toMatch(/Hoy es \d{4}-\d{2}-\d{2}/);
+});
+
+test("ASSISTANT_PROMPT_CACHE=off manda el system sin cachePoint", async () => {
+  process.env.ASSISTANT_PROMPT_CACHE = "off";
+  try {
+    mockBedrockSend.mockResolvedValue(textResponse("ok"));
+    await handler(eventWith({ question: "hola" }));
+    const system = mockBedrockSend.mock.calls[0][0].input.system;
+    expect(system).toHaveLength(1);
+    expect(system[0].cachePoint).toBeUndefined();
+  } finally {
+    delete process.env.ASSISTANT_PROMPT_CACHE;
+  }
+});
+
+test("el log de auditoría suma los tokens de todos los turnos (incluido el caché)", async () => {
+  mockBedrockSend
+    .mockResolvedValueOnce({
+      ...toolUseResponse("tu1", "run_widget_query", { field: "total", aggregation: "sum" }),
+      usage: { inputTokens: 300, outputTokens: 40, cacheWriteInputTokens: 12000, cacheReadInputTokens: 0 },
+    })
+    .mockResolvedValueOnce({
+      ...textResponse("Vendiste 100."),
+      usage: { inputTokens: 350, outputTokens: 60, cacheReadInputTokens: 12000, cacheWriteInputTokens: 0 },
+    });
+  mockRunAthenaQuery.mockResolvedValue([{ value: 100 }]);
+
+  await handler(eventWith({ question: "¿cuánto vendí?" }));
+
+  const [entry] = qaLogEntries();
+  expect(entry.usage).toEqual({ inputTokens: 650, outputTokens: 100, cacheReadTokens: 12000, cacheWriteTokens: 12000 });
+  expect(typeof entry.latencyMs).toBe("number");
+});
+
 test("history vacía o ausente no rompe nada (comportamiento previo intacto)", async () => {
   mockBedrockSend.mockResolvedValue(textResponse("ok"));
   const result = await handler(eventWith({ question: "hola", history: [] }));
@@ -400,7 +443,7 @@ test("run_widget_query: customerContains (resumen de UN cliente por semana) lleg
 test("el prompt prohíbe armar resúmenes por período con list_tickets", async () => {
   mockBedrockSend.mockResolvedValue(textResponse("ok"));
   await handler(eventWith({ question: "hola" }));
-  const systemText = mockBedrockSend.mock.calls[0][0].input.system[0].text as string;
+  const systemText = joinSystem(mockBedrockSend.mock.calls[0][0].input.system);
   expect(systemText).toContain("truncated true");
   expect(systemText).toContain("customerContains");
 });
@@ -592,7 +635,7 @@ describe("horas pico", () => {
     mockBedrockSend.mockResolvedValue(textResponse("ok"));
     await handler(eventWith({ question: "hola" }));
 
-    const systemText = mockBedrockSend.mock.calls[0][0].input.system[0].text as string;
+    const systemText = joinSystem(mockBedrockSend.mock.calls[0][0].input.system);
     expect(systemText).toContain('agrupá por "hourOfDay"');
     expect(systemText).toContain('NUNCA uses "hour" ni "day" para esto');
     expect(systemText).toContain("no inventes patrones");
@@ -640,7 +683,7 @@ describe("horas pico", () => {
     mockBedrockSend.mockResolvedValue(textResponse("ok"));
     await handler(eventWith({ question: "hola" }));
 
-    const systemText = mockBedrockSend.mock.calls[0][0].input.system[0].text as string;
+    const systemText = joinSystem(mockBedrockSend.mock.calls[0][0].input.system);
     expect(systemText).toContain("es un día típico");
     expect(systemText).toContain("qué período cubre la tabla");
     expect(systemText).toContain("de menor a mayor (de cuando abre a cuando cierra)");
@@ -682,7 +725,7 @@ describe("zona horaria del negocio", () => {
     const result = await handler(hourlyQuestion());
 
     expect(result.statusCode).toBe(200);
-    const systemText = mockBedrockSend.mock.calls[0][0].input.system[0].text as string;
+    const systemText = joinSystem(mockBedrockSend.mock.calls[0][0].input.system);
     expect(systemText).toContain("zona horaria del negocio: America/Bogota");
     expect(systemText).toContain("No conviertas horas a otra zona");
     expect(systemText).not.toContain("zona horaria del usuario");
@@ -700,7 +743,7 @@ describe("zona horaria del negocio", () => {
 
     await handler(hourlyQuestion());
 
-    const systemText = mockBedrockSend.mock.calls[0][0].input.system[0].text as string;
+    const systemText = joinSystem(mockBedrockSend.mock.calls[0][0].input.system);
     expect(systemText).toContain("zona horaria del usuario: Europe/Madrid");
     expect(mockRunAthenaQuery.mock.calls[0][0]).toContain("Europe/Madrid");
   });
@@ -711,7 +754,7 @@ describe("zona horaria del negocio", () => {
 
     await handler(hourlyQuestion({ timeZone: "Pacific/Pago_Pago" })); // UTC-11
 
-    const systemText = mockBedrockSend.mock.calls[0][0].input.system[0].text as string;
+    const systemText = joinSystem(mockBedrockSend.mock.calls[0][0].input.system);
     const kiritimati = new Intl.DateTimeFormat("en-CA", { timeZone: "Pacific/Kiritimati" }).format(new Date());
     expect(systemText).toContain(`Hoy es ${kiritimati} (zona horaria del negocio: Pacific/Kiritimati)`);
   });
@@ -769,7 +812,7 @@ describe("medio de pago", () => {
   test("el prompt prohíbe buscar un medio de pago como producto y reconsultar sin filtros vacíos", async () => {
     mockBedrockSend.mockResolvedValue(textResponse("ok"));
     await handler(eventWith({ question: "hola" }));
-    const systemText = mockBedrockSend.mock.calls[0][0].input.system[0].text as string;
+    const systemText = joinSystem(mockBedrockSend.mock.calls[0][0].input.system);
     expect(systemText).toContain('NUNCA busques un medio de pago con "descriptionContains"');
     expect(systemText).toContain('NUNCA vuelvas a consultar sin ese filtro');
     expect(systemText).not.toContain("volvé a consultar sin ese filtro antes de decir que no hay datos");
@@ -822,7 +865,7 @@ describe("producto sin coincidencias (descriptionContains)", () => {
   test("el prompt prohíbe reconsultar sin descriptionContains y sustituir con el total del negocio", async () => {
     mockBedrockSend.mockResolvedValue(textResponse("ok"));
     await handler(eventWith({ question: "hola" }));
-    const systemText = mockBedrockSend.mock.calls[0][0].input.system[0].text as string;
+    const systemText = joinSystem(mockBedrockSend.mock.calls[0][0].input.system);
     expect(systemText).toContain('match "none"');
     expect(systemText).toContain("NUNCA vuelvas a consultar sin ese filtro ni sustituyas con el total del negocio");
   });
@@ -869,7 +912,7 @@ describe("cobertura de consultas sin fechas", () => {
   test("el prompt manda declarar la ventana si viene coverageFrom/lookbackYears", async () => {
     mockBedrockSend.mockResolvedValue(textResponse("ok"));
     await handler(eventWith({ question: "hola" }));
-    const systemText = mockBedrockSend.mock.calls[0][0].input.system[0].text as string;
+    const systemText = joinSystem(mockBedrockSend.mock.calls[0][0].input.system);
     expect(systemText).toContain("coverageFrom");
     expect(systemText).toContain("lookbackYears");
     expect(systemText).toContain("totales absolutos");
@@ -879,7 +922,7 @@ describe("cobertura de consultas sin fechas", () => {
 test("el prompt lleva la fecha de hoy (sin ella el modelo preguntaba \"¿octubre de qué año?\")", async () => {
   mockBedrockSend.mockResolvedValue(textResponse("ok"));
   await handler(eventWith({ question: "hola" }));
-  const systemText = mockBedrockSend.mock.calls[0][0].input.system[0].text as string;
+  const systemText = joinSystem(mockBedrockSend.mock.calls[0][0].input.system);
   expect(systemText).toContain(`Hoy es ${new Date().toISOString().slice(0, 10)}`);
   expect(systemText).toContain("No pidas aclaraciones");
 });
@@ -887,7 +930,7 @@ test("el prompt lleva la fecha de hoy (sin ella el modelo preguntaba \"¿octubre
 test("el prompt le indica al modelo qué hacer cuando una herramienta falla", async () => {
   mockBedrockSend.mockResolvedValue(textResponse("ok"));
   await handler(eventWith({ question: "hola" }));
-  const systemText = mockBedrockSend.mock.calls[0][0].input.system[0].text as string;
+  const systemText = joinSystem(mockBedrockSend.mock.calls[0][0].input.system);
   expect(systemText).toContain("Si una herramienta devuelve un error");
   expect(systemText).toContain("problema técnico");
 });
@@ -1157,7 +1200,7 @@ test("el prompt y la herramienta ofrecen filters.branch para una sola sucursal",
   mockBedrockSend.mockResolvedValueOnce(textResponse("hola"));
   await handler(eventWith({ question: "hola" }));
   const input = mockBedrockSend.mock.calls[0][0].input;
-  expect(input.system[0].text).toContain('filtro "branch"');
+  expect(joinSystem(input.system)).toContain('filtro "branch"');
   const tool = input.toolConfig.tools.find((t: { toolSpec: { name: string } }) => t.toolSpec.name === "run_widget_query");
   expect(tool.toolSpec.inputSchema.json.properties.filters.properties.branch).toBeDefined();
 });
@@ -1184,7 +1227,7 @@ test("run_widget_query por agent: si no se pueden leer las sucursales, sigue fun
 test("el prompt manda agrupar por agent para 'sucursal' y no por port, sin símbolo de moneda y con solo negrita como markdown", async () => {
   mockBedrockSend.mockResolvedValueOnce(textResponse("hola"));
   await handler(eventWith({ question: "hola" }));
-  const system = mockBedrockSend.mock.calls[0][0].input.system[0].text as string;
+  const system = joinSystem(mockBedrockSend.mock.calls[0][0].input.system);
   expect(system).toContain('agrupá por "agent"');
   expect(system).toContain('NO uses "port"');
   expect(system).toContain("**negrita**");
@@ -1350,7 +1393,7 @@ test("create_widget: una respuesta que no afirma haber creado nada no dispara la
 test("create_widget: el prompt prohíbe afirmar la creación sin la llamada y poner periodos en el título", async () => {
   mockBedrockSend.mockResolvedValueOnce(textResponse("hola"));
   await handler(eventWith({ question: "hola" }));
-  const prompt = mockBedrockSend.mock.calls[0][0].input.system[0].text;
+  const prompt = joinSystem(mockBedrockSend.mock.calls[0][0].input.system);
   expect(prompt).toContain("REGLA DURA");
   expect(prompt).toContain("no pongas meses");
 });
@@ -1359,7 +1402,7 @@ test("create_widget: el prompt la describe y manda pasar las condiciones como fi
   mockBedrockSend.mockResolvedValueOnce(textResponse("hola"));
   await handler(eventWith({ question: "hola" }));
   const input = mockBedrockSend.mock.calls[0][0].input;
-  expect(input.system[0].text).toContain('"create_widget"');
+  expect(joinSystem(input.system)).toContain('"create_widget"');
   expect(input.toolConfig.tools.map((t: { toolSpec: { name: string } }) => t.toolSpec.name)).toContain("create_widget");
 });
 
@@ -1377,7 +1420,7 @@ describe("P0 especialista de negocio (Innova)", () => {
   test("el prompt se presenta como Innova especialista y conserva reglas anti-alucinación", async () => {
     mockBedrockSend.mockResolvedValue(textResponse("ok"));
     await handler(eventWith({ question: "hola" }));
-    const systemText = mockBedrockSend.mock.calls[0][0].input.system[0].text as string;
+    const systemText = joinSystem(mockBedrockSend.mock.calls[0][0].input.system);
     expect(systemText).toContain("Sos Innova, el especialista del negocio");
     expect(systemText).not.toContain("Sos el asistente de datos");
     expect(systemText).toContain("nunca inventes números");
@@ -1394,7 +1437,7 @@ describe("P0 especialista de negocio (Innova)", () => {
           "Con mis datos de ventas, identifica productos y horarios que podrían beneficiarse de una promoción. Propón tres campañas, su objetivo y los riesgos para el margen.",
       }),
     );
-    const systemText = mockBedrockSend.mock.calls[0][0].input.system[0].text as string;
+    const systemText = joinSystem(mockBedrockSend.mock.calls[0][0].input.system);
     expect(systemText).toContain("Promos y campañas (solo ancladas en ventas)");
     expect(systemText).toContain("HASTA TRES campañas");
     expect(systemText).toContain("NUNCA inventes costos, precios de compra, margen");
@@ -1470,7 +1513,7 @@ describe("P0 especialista de negocio (Innova)", () => {
 
     await handler(eventWith({ question: "hola", timeZone: "Europe/Madrid" }, "tenant-x"));
 
-    const systemText = mockBedrockSend.mock.calls[0][0].input.system[0].text as string;
+    const systemText = joinSystem(mockBedrockSend.mock.calls[0][0].input.system);
     expect(systemText).toContain("Nombre: Empanadas El Sol");
     expect(systemText).toContain("Sucursales (robots): Centro, Chapinero");
     expect(systemText).toContain("Moneda: (no definida)");
@@ -1492,7 +1535,7 @@ describe("P0 especialista de negocio (Innova)", () => {
     });
     mockBedrockSend.mockResolvedValue(textResponse("ok"));
     await handler(eventWith({ question: "hola" }, "tenant-x"));
-    const systemText = mockBedrockSend.mock.calls[0][0].input.system[0].text as string;
+    const systemText = joinSystem(mockBedrockSend.mock.calls[0][0].input.system);
     expect(systemText).toContain("Moneda / locale: COP (es-CO)");
     expect(systemText).toContain("default 08:00–20:00");
     expect(systemText).toContain("dom cerrado");
@@ -1659,3 +1702,8 @@ describe("P0 especialista de negocio (Innova)", () => {
     expect(payload.note).toMatch(/No inventes/);
   });
 });
+
+/** Une los bloques de `system` (texto fijo + contexto variable separados por el cachePoint). */
+function joinSystem(blocks: Array<{ text?: string }>): string {
+  return blocks.map((b) => b.text ?? "").filter(Boolean).join("\n\n");
+}
