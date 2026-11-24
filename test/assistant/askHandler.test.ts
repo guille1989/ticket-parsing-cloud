@@ -418,6 +418,60 @@ test("list_tickets: sin truncated cuando el listado es completo", async () => {
   expect(payload.note).toBeUndefined();
 });
 
+test("list_tickets: acepta más de 15 filas (tope 50)", async () => {
+  mockBedrockSend
+    .mockResolvedValueOnce(toolUseResponse("tu1", "list_tickets", { limit: 40 }))
+    .mockResolvedValueOnce(textResponse("Listo."));
+  mockDdbSend.mockResolvedValue({
+    Items: Array.from({ length: 41 }, (_, i) => ({ ticketId: `t${i}`, capturedAt: "2026-11-10T15:00:00Z", status: "parsed", port: "UBL", total: 1 })),
+  });
+
+  await handler(eventWith({ question: "dame 40 facturas" }, "tenant-x"));
+
+  const ddbInput = mockDdbSend.mock.calls.map(([cmd]) => cmd.input).find((input) => input.ExpressionAttributeValues?.[":prefix"] === "TICKET#");
+  expect(ddbInput.Limit).toBe(41);
+  const payload = mockBedrockSend.mock.calls[1][0].input.messages[2].content[0].toolResult.content[0].json;
+  expect(payload.count).toBe(40);
+  expect(payload.truncated).toBe(true);
+});
+
+test("list_tickets: notas crédito de un rango de fechas (zona del negocio)", async () => {
+  mockBedrockSend
+    .mockResolvedValueOnce(toolUseResponse("tu1", "list_tickets", { docType: "credit_note", dateFrom: "2026-11-07", dateTo: "2026-11-14" }))
+    .mockResolvedValueOnce(textResponse("Listo."));
+  mockDdbSend.mockResolvedValue({
+    Items: [
+      // 15-nov 03:00 UTC = 14-nov 22:00 en Bogotá → entra.
+      { ticketId: "ne1", capturedAt: "2026-11-15T03:00:00Z", status: "parsed", port: "UBL", total: -100, docType: "credit_note", documentNumber: "NE1" },
+      { ticketId: "fv1", capturedAt: "2026-11-12T15:00:00Z", status: "parsed", port: "UBL", total: 500, docType: "sale" },
+      { ticketId: "ne2", capturedAt: "2026-11-10T15:00:00Z", status: "parsed", port: "UBL", total: -50, docType: "credit_note", documentNumber: "NE2" },
+      // 7-nov 03:00 UTC = 6-nov en Bogotá → fuera.
+      { ticketId: "ne3", capturedAt: "2026-11-07T03:00:00Z", status: "parsed", port: "UBL", total: -10, docType: "credit_note", documentNumber: "NE3" },
+    ],
+  });
+
+  await handler(eventWith({ question: "¿hay NE del 7 al 14?", timeZone: "America/Bogota" }, "tenant-x"));
+
+  const ddbInput = mockDdbSend.mock.calls.map(([cmd]) => cmd.input).find((input) => input.KeyConditionExpression?.includes("BETWEEN"));
+  expect(ddbInput.ExpressionAttributeValues[":from"]).toBe("TICKET#2026-11-06T00:00:00.000Z");
+  expect(ddbInput.ExpressionAttributeValues[":to"]).toBe("TICKET#2026-11-16T00:00:00.000Z");
+  const payload = mockBedrockSend.mock.calls[1][0].input.messages[2].content[0].toolResult.content[0].json;
+  expect(payload.tickets.map((t: { documentNumber: string }) => t.documentNumber)).toEqual(["NE1", "NE2"]);
+  expect(payload.range).toEqual({ dateFrom: "2026-11-07", dateTo: "2026-11-14" });
+  expect(payload.truncated).toBeUndefined();
+});
+
+test("list_tickets: docType inválido vuelve como error de herramienta", async () => {
+  mockBedrockSend
+    .mockResolvedValueOnce(toolUseResponse("tu1", "list_tickets", { docType: "nota" }))
+    .mockResolvedValueOnce(textResponse("Listo."));
+
+  await handler(eventWith({ question: "notas" }, "tenant-x"));
+
+  const toolResult = mockBedrockSend.mock.calls[1][0].input.messages[2].content[0].toolResult;
+  expect(JSON.stringify(toolResult)).toContain("docType inválido");
+});
+
 test("run_widget_query: customerContains (resumen de UN cliente por semana) llega al SQL como parámetro", async () => {
   mockBedrockSend
     .mockResolvedValueOnce(

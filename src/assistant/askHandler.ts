@@ -1,5 +1,5 @@
 import { BedrockRuntimeClient, ConverseCommand, type ContentBlock, type Message, type SystemContentBlock, type Tool } from "@aws-sdk/client-bedrock-runtime";
-import { QueryCommand } from "@aws-sdk/lib-dynamodb";
+import { QueryCommand, type QueryCommandInput } from "@aws-sdk/lib-dynamodb";
 import type { APIGatewayProxyResult, APIGatewayProxyWithCognitoAuthorizerEvent } from "aws-lambda";
 
 import { checkAssistantRateLimit } from "./rateLimit.js";
@@ -62,7 +62,11 @@ const ASSISTANT_MAX_GROUPS = 50;
 // Tope de puntos de las series por día/hora; debe coincidir con MAX_TIME_POINTS en queryBuilder.ts.
 const MAX_TIME_POINTS = 800;
 const LIST_TICKETS_DEFAULT_LIMIT = 10;
-const LIST_TICKETS_MAX_LIMIT = 15;
+// 50 filas ≈ 3-4k tokens de resultado: suficiente para listar una semana de facturas
+// sin que una sola consulta dispare el costo de Bedrock.
+const LIST_TICKETS_MAX_LIMIT = 50;
+const LIST_TICKETS_DOC_TYPES = ["sale", "credit_note", "purchase"] as const;
+type ListTicketsDocType = (typeof LIST_TICKETS_DOC_TYPES)[number];
 // Páginas de 1 MB de Dynamo que recorre la búsqueda por cliente antes de rendirse.
 const CUSTOMER_SEARCH_MAX_PAGES = 30;
 
@@ -79,7 +83,7 @@ const SYSTEM_PROMPT = `Sos Innova, el especialista del negocio en InnoApp. Ayud�
 Tenés herramientas para consultar los datos REALES del negocio — nunca inventes números, causas operativas ni métricas que no vinieron de una tool:
 Las métricas de venta cuentan por defecto los tickets confirmados (parsed) y los pendientes de revisión (needs_review), este último un ticket leído por un modelo de IA que el negocio aún no confirmó; excluyen líneas anuladas al consultar productos. Un value null significa que no hay observaciones para esa métrica: no lo conviertas en cero ni calcules un porcentaje contra una base ausente. sampleCount, cuando aparece, indica el número de observaciones del promedio. Si el usuario pregunta por ventas confirmadas, filtrá por estado parsed; si una consulta explícita por estado incluye needs_review, aclaralo.
 - "run_widget_query": totales/promedios/conteos, opcionalmente agrupados por sucursal/estado/producto o por día. Usala para preguntas de agregados ("¿cuánto vendí?", "¿qué producto vendió más?", "comparame las sucursales", "¿qué día vendí más?").
-- "list_tickets": los tickets más recientes (fecha, sucursal, puerto, estado, total y, en facturas electrónicas, cliente y número de factura), opcionalmente filtrados por estado. Usala para preguntas puntuales sobre ventas concretas o para listados fila por fila, no para totales.
+- "list_tickets": listado fila por fila de tickets (fecha, sucursal, puerto, estado, total y, en facturas electrónicas, cliente y número de factura), de más reciente a más antiguo, filtrable por estado, cliente, tipo de documento (docType: sale, credit_note = nota crédito/NE, purchase) y rango de fechas (period o dateFrom/dateTo). Si preguntan por un período, pasá SIEMPRE ese rango: sin él trae lo último, que puede ser de otras fechas. Para "¿hay notas crédito?" usá docType credit_note. Usala para preguntas puntuales o listados, no para totales.
 - "list_matters": lista avisos (matters) del Advisor — anomalías de venta, robot offline, captura en cero, cola de revisión, fallos de parseo. Usala cuando pregunten qué hay que revisar, qué avisos hay o el estado de Innova/avisos. Por defecto trae los abiertos (new/seen).
 - "explain_matter": detalla UN aviso por matterId (id público). Usala si el usuario pregunta por un aviso concreto o el mensaje trae un matterId. Devolvé evidence/expected/actual y sugerí los chequeos de la herramienta; no inventes por qué falló una impresora o un POS — pedí que confirmen en Agentes. Podés contrastar el aviso con ventas vía run_widget_query o list_tickets.
 
@@ -240,7 +244,7 @@ function widgetQueryProperties() {
           customerContains: {
             type: "string",
             description:
-              "Solo las ventas (facturas electrónicas) cuyo cliente contiene este texto, sin distinguir mayúsculas ni tildes, p. ej. 'd1' (opcional). Es la forma de totalizar UN cliente: combinalo con dateFrom/dateTo y groupBy 'day' para resúmenes por semana o por día. Nunca lo reemplaces por 'list_tickets', que solo trae los 15 más recientes.",
+              `Solo las ventas (facturas electrónicas) cuyo cliente contiene este texto, sin distinguir mayúsculas ni tildes, p. ej. 'd1' (opcional). Es la forma de totalizar UN cliente: combinalo con dateFrom/dateTo y groupBy 'day' para resúmenes por semana o por día. Nunca lo reemplaces por 'list_tickets', que trae como mucho ${LIST_TICKETS_MAX_LIMIT} filas.`,
           },
           descriptionContains: {
             type: "string",
@@ -355,12 +359,24 @@ export function buildTools(): Tool[] {
     {
       toolSpec: {
         name: "list_tickets",
-        description: `Lista hasta ${LIST_TICKETS_MAX_LIMIT} tickets recientes del negocio, opcionalmente filtrados por estado. Cada ticket trae fecha, sucursal, puerto, estado, total y, si es factura electrónica, customerName/customerId/documentNumber. Para preguntas puntuales o listados, no para totales.`,
+        description: `Lista hasta ${LIST_TICKETS_MAX_LIMIT} tickets del negocio, de más reciente a más antiguo, filtrables por estado, cliente, tipo de documento y fechas. Cada ticket trae fecha, sucursal, puerto, estado, total y, si es factura electrónica, customerName/customerId/documentNumber/docType. Para preguntas puntuales o listados, no para totales.`,
         inputSchema: {
           json: {
             type: "object",
             properties: {
               status: { type: "string", enum: TICKET_STATUSES },
+              docType: {
+                type: "string",
+                enum: [...LIST_TICKETS_DOC_TYPES],
+                description: "Tipo de documento (opcional): sale = venta/factura, credit_note = nota crédito (NE), purchase = compra.",
+              },
+              period: {
+                type: "string",
+                enum: [...PERIODS],
+                description: "Período de calendario en la zona del negocio (opcional). No lo combines con dateFrom/dateTo.",
+              },
+              dateFrom: { type: "string", description: "Fecha desde, YYYY-MM-DD en la zona del negocio (opcional)." },
+              dateTo: { type: "string", description: "Fecha hasta, YYYY-MM-DD, incluye ese día entero (opcional)." },
               customerContains: {
                 type: "string",
                 description: "Solo las facturas cuyo cliente contiene este texto (sin distinguir mayúsculas ni tildes), buscando en todo el historial y no solo en lo reciente (opcional).",
@@ -692,35 +708,90 @@ async function listTicketsTool(input: unknown, tenantId: string, ctx: ToolContex
   const customerContains =
     typeof raw.customerContains === "string" && raw.customerContains.trim() ? normalizeSearchText(raw.customerContains.trim()) : undefined;
 
+  if (raw.docType !== undefined && !LIST_TICKETS_DOC_TYPES.includes(raw.docType as ListTicketsDocType)) {
+    throw new Error(`docType inválido: "${String(raw.docType)}". Válidos: ${LIST_TICKETS_DOC_TYPES.join(", ")}`);
+  }
+  const docType = raw.docType as ListTicketsDocType | undefined;
+
+  // Rango de fechas locales (zona del negocio), igual que en run_widget_query.
+  let rangeLabel: string | undefined;
+  for (const key of ["dateFrom", "dateTo"] as const) {
+    if (raw[key] === undefined) continue;
+    if (typeof raw[key] !== "string" || !DATE_ONLY_PATTERN.test(raw[key] as string)) throw new Error(`${key} inválida, se esperaba YYYY-MM-DD`);
+  }
+  let dateFrom = raw.dateFrom as string | undefined;
+  let dateTo = raw.dateTo as string | undefined;
+  if (raw.period !== undefined) {
+    if (!isPeriodName(raw.period)) throw new Error(`period inválido: "${String(raw.period)}". Válidos: ${PERIODS.join(", ")}`);
+    if (dateFrom || dateTo) throw new Error("usá period O dateFrom/dateTo, no los dos a la vez");
+    const resolved = resolvePeriod(raw.period, ctx.now ?? new Date(), ctx.timeZone);
+    ({ dateFrom, dateTo, label: rangeLabel } = resolved);
+  }
+  if (dateFrom && dateTo && dateFrom > dateTo) throw new Error("dateFrom no puede ser posterior a dateTo");
+
+  // La clave guarda capturedAt en UTC: se acota con un día de margen a cada lado
+  // y el filtro exacto por día local se hace en memoria.
+  const keyFrom = dateFrom ? `${addDays(dateFrom, -1)}T00:00:00.000Z` : "0000";
+  const keyTo = dateTo ? `${addDays(dateTo, 2)}T00:00:00.000Z` : "9999";
+  const hasRange = Boolean(dateFrom || dateTo);
+  const zone = ctx.timeZone ?? "UTC";
+
+  const keyCondition = (): Pick<QueryCommandInput, "KeyConditionExpression" | "ExpressionAttributeValues"> => {
+    if (status) {
+      return {
+        KeyConditionExpression: hasRange ? "gsi1pk = :gsi1pk AND gsi1sk BETWEEN :from AND :to" : "gsi1pk = :gsi1pk",
+        ExpressionAttributeValues: {
+          ":gsi1pk": `TENANT#${tenantId}#STATUS#${status}`,
+          ...(hasRange ? { ":from": keyFrom, ":to": keyTo } : {}),
+        },
+      };
+    }
+    // Solo filas TICKET# (en la misma partición viven DEDUP# y SELLER#).
+    return hasRange
+      ? { KeyConditionExpression: "pk = :pk AND sk BETWEEN :from AND :to", ExpressionAttributeValues: { ":pk": `TENANT#${tenantId}`, ":from": `TICKET#${keyFrom}`, ":to": `TICKET#${keyTo}` } }
+      : { KeyConditionExpression: "pk = :pk AND begins_with(sk, :prefix)", ExpressionAttributeValues: { ":pk": `TENANT#${tenantId}`, ":prefix": "TICKET#" } };
+  };
+
   const queryPage = (startKey?: Record<string, unknown>, pageLimit?: number) =>
     ddb.send(
       new QueryCommand({
         TableName: TICKETS_TABLE,
         ...(status ? { IndexName: "status-index" } : {}),
-        KeyConditionExpression: status ? "gsi1pk = :gsi1pk" : "pk = :pk",
-        ExpressionAttributeValues: status ? { ":gsi1pk": `TENANT#${tenantId}#STATUS#${status}` } : { ":pk": `TENANT#${tenantId}` },
+        ...keyCondition(),
         ScanIndexForward: false,
         ...(pageLimit ? { Limit: pageLimit } : {}),
         ...(startKey ? { ExclusiveStartKey: startKey } : {}),
       }),
     );
 
+  const matches = (t: TicketRecord): boolean => {
+    if (customerContains && !(t.customerName && normalizeSearchText(t.customerName).includes(customerContains))) return false;
+    if (docType && (t.docType ?? "sale") !== docType) return false;
+    if (hasRange) {
+      if (!t.capturedAt) return false;
+      const day = localDateOf(new Date(t.capturedAt), zone);
+      if ((dateFrom && day < dateFrom) || (dateTo && day > dateTo)) return false;
+    }
+    return true;
+  };
+  const filtersInMemory = Boolean(customerContains || docType || hasRange);
+
   // Se pide una fila de más para saber si el listado quedó cortado: sin ese
   // aviso el modelo tomaba los `limit` más recientes como "todo lo que hay" y
   // contestaba "sin datos" para los períodos anteriores.
   let items: TicketRecord[];
   let truncated = false;
-  if (!customerContains) {
+  if (!filtersInMemory) {
     items = ((await queryPage(undefined, limit + 1)).Items as TicketRecord[] | undefined) ?? [];
   } else {
-    // Dynamo no filtra por cliente antes del Limit: se recorre el historial por
+    // Dynamo no filtra por cliente/tipo antes del Limit: se recorre el historial por
     // páginas (más recientes primero) hasta juntar `limit` coincidencias.
     items = [];
     let startKey: Record<string, unknown> | undefined;
     for (let page = 0; page < CUSTOMER_SEARCH_MAX_PAGES && items.length <= limit; page++) {
       const res = await queryPage(startKey);
       for (const t of (res.Items as TicketRecord[] | undefined) ?? []) {
-        if (t.customerName && normalizeSearchText(t.customerName).includes(customerContains)) items.push(t);
+        if (matches(t)) items.push(t);
         if (items.length > limit) break;
       }
       startKey = res.LastEvaluatedKey;
@@ -751,15 +822,18 @@ async function listTicketsTool(input: unknown, tenantId: string, ctx: ToolContex
     sellerName: t.sellerName,
   }));
 
+  const range = hasRange ? { range: { ...(dateFrom ? { dateFrom } : {}), ...(dateTo ? { dateTo } : {}), ...(rangeLabel ? { label: rangeLabel } : {}) } } : {};
   return {
     tickets,
     count: tickets.length,
+    ...range,
+    ...(docType ? { docType } : {}),
     ...(truncated
       ? {
           truncated: true,
           note:
-            `Lista INCOMPLETA: solo son los ${tickets.length} más recientes y hay más. No afirmes que un período o cliente "no tiene datos" por lo que no aparece aquí, ni armes totales o resúmenes por semana/mes con esta lista. ` +
-            `Para totales, conteos o períodos consultá run_widget_query (con el filtro customerContains si es un cliente).`,
+            `Lista INCOMPLETA: solo son los ${tickets.length} más recientes${hasRange ? " del rango" : ""} y hay más. No afirmes que un período o cliente "no tiene datos" por lo que no aparece aquí, ni armes totales o resúmenes por semana/mes con esta lista. ` +
+            `Podés pedir más filas (limit hasta ${LIST_TICKETS_MAX_LIMIT}) o acotar el rango de fechas; para totales, conteos o períodos consultá run_widget_query (con el filtro customerContains si es un cliente).`,
         }
       : {}),
   };
