@@ -327,6 +327,11 @@ export interface WidgetFilters {
    * exacto). Los tickets sin medio de pago nunca coinciden con ningún valor.
    */
   paymentMethod?: string;
+  /**
+   * Solo este tipo de documento (ausente en la fila = venta). Sin el filtro las
+   * consultas cuentan ventas y, en sumas, restan las notas crédito. Solo el asistente.
+   */
+  docType?: DocumentType;
 }
 
 /**

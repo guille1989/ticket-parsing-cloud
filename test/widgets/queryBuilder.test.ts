@@ -336,3 +336,14 @@ test("groupBy volume: agrupa por la medida del nombre, filtra anulados y no agre
 test("groupBy volume con un valor por ticket (total) se rechaza, igual que description", () => {
   expect(() => buildWidgetQuery(widget({ groupBy: "volume", metric: { field: "total", aggregation: "sum" } }))).toThrow(/un valor por ítem/);
 });
+
+test("filtro docType credit_note: cuenta solo notas crédito (no ventas)", () => {
+  const { sql, params } = buildWidgetQuery(
+    widget({ visualization: "kpi", groupBy: undefined, metric: { field: "event_count", aggregation: "count" }, filters: { docType: "credit_note" } }),
+  );
+
+  expect(sql).toContain("COALESCE(doctype, 'sale') = ?");
+  expect(sql).not.toContain("IN ('sale', 'credit_note')");
+  expect(sql).not.toContain("COALESCE(doctype, 'sale') = 'sale'");
+  expect(params).toContain("credit_note");
+});

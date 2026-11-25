@@ -494,6 +494,46 @@ test("run_widget_query: customerContains (resumen de UN cliente por semana) lleg
   expect(toolResult.filters.customerContains).toBe("  D1  ".trim());
 });
 
+test("run_widget_query: docType credit_note llega al SQL y vuelve en filters", async () => {
+  mockBedrockSend
+    .mockResolvedValueOnce(
+      toolUseResponse("tu1", "run_widget_query", {
+        field: "event_count",
+        aggregation: "count",
+        filters: { dateFrom: "2026-11-01", dateTo: "2026-11-24", docType: "credit_note" },
+      }),
+    )
+    .mockResolvedValueOnce(textResponse("Listo."));
+  mockRunAthenaQuery.mockResolvedValue([{ value: 14 }]);
+
+  await handler(eventWith({ question: "¿cuántas NE este mes?" }, "tenant-x"));
+
+  const [sql, params] = mockRunAthenaQuery.mock.calls[0];
+  expect(sql).toContain("COALESCE(doctype, 'sale') = ?");
+  expect(params).toContain("credit_note");
+  const toolResult = mockBedrockSend.mock.calls[1][0].input.messages[2].content[0].toolResult.content[0].json;
+  expect(toolResult.filters.docType).toBe("credit_note");
+});
+
+test("run_widget_query: docType inválido es error de herramienta", async () => {
+  mockBedrockSend
+    .mockResolvedValueOnce(toolUseResponse("tu1", "run_widget_query", { field: "event_count", aggregation: "count", filters: { docType: "NE" } }))
+    .mockResolvedValueOnce(textResponse("Listo."));
+
+  await handler(eventWith({ question: "NE" }, "tenant-x"));
+
+  expect(mockRunAthenaQuery).not.toHaveBeenCalled();
+  expect(JSON.stringify(mockBedrockSend.mock.calls[1][0].input.messages[2].content[0].toolResult)).toContain("docType inválido");
+});
+
+test("el prompt explica cómo contar notas crédito", async () => {
+  mockBedrockSend.mockResolvedValue(textResponse("ok"));
+  await handler(eventWith({ question: "hola" }));
+  const systemText = joinSystem(mockBedrockSend.mock.calls[0][0].input.system);
+  expect(systemText).toContain("filters.docType 'credit_note'");
+  expect(systemText).toContain("Nunca presentes un conteo de ventas como conteo de NE");
+});
+
 test("el prompt prohíbe armar resúmenes por período con list_tickets", async () => {
   mockBedrockSend.mockResolvedValue(textResponse("ok"));
   await handler(eventWith({ question: "hola" }));

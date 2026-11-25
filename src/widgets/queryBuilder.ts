@@ -237,7 +237,13 @@ function buildWhere(widget: WidgetRecord, timeZone?: string): { whereClause: str
   // solo cuando la métrica es una SUMA, para que el total quede neto; un conteo,
   // un promedio, un máximo o un mínimo las sacaría de quicio (el "ticket
   // promedio" no es el promedio de ventas y devoluciones juntas).
-  conditions.push(netsCreditNotes(widget) ? SALES_AND_CREDIT_NOTES_FILTER : SALES_ONLY_FILTER);
+  // Con docType explícito se consulta solo ese tipo (p. ej. "¿cuántas notas crédito?").
+  if (widget.filters?.docType) {
+    conditions.push("COALESCE(doctype, 'sale') = ?");
+    params.push(widget.filters.docType);
+  } else {
+    conditions.push(netsCreditNotes(widget) ? SALES_AND_CREDIT_NOTES_FILTER : SALES_ONLY_FILTER);
+  }
   if (widget.filters?.port) {
     conditions.push("port = ?");
     params.push(widget.filters.port);

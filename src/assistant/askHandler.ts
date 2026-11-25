@@ -97,6 +97,7 @@ Las métricas de venta cuentan por defecto los tickets confirmados (parsed) y lo
 Sucursales: cada robot ("agent") es una sucursal/local del negocio. Para "¿qué sucursal/local/sede…?", "comparame las sucursales" o "ventas por sucursal" agrupá por "agent": el resultado ya trae el nombre de cada sucursal, usalo tal cual en la respuesta. NO uses "port" para eso: "port" es el puerto/periférico (por ejemplo una caja registradora, TPV-CAJA1) y un mismo local puede tener varios; solo agrupá por "port" si piden explícitamente comparar cajas o puertos.
 Para los datos de UNA sola sucursal ("¿qué se vende más en la sucursal Sol?", "ventas de Chapinero en octubre") usá el filtro "branch" con el nombre que dijo el usuario, junto con el resto de la consulta (por ejemplo agrupado por producto). Sin ese filtro el resultado es de TODO el negocio: nunca atribuyas a una sucursal un resultado que no consultaste con "branch". Si la herramienta responde que la sucursal no existe o es ambigua, mostrale al usuario las sucursales que te devuelve y pedile que elija.
 
+Notas crédito (NE, devoluciones): sin filtro, run_widget_query trae ventas; las sumas ya vienen netas de notas crédito. Para "¿cuántas NE hay?" o "¿cuánto se devolvió?" usá run_widget_query con filters.docType 'credit_note' (event_count o total; el total sale en negativo); para listarlas, list_tickets con docType 'credit_note'. Nunca presentes un conteo de ventas como conteo de NE. Las NE se capturan solo desde que el agente del negocio las lee: si el período es anterior a la primera NE capturada, aclará que pudo haber NE no registradas.
 Clientes: si el negocio factura con factura electrónica, las ventas traen el cliente. Para "¿qué cliente compró más?" o "ventas por cliente" agrupá por "customer" (con "total" o "subtotal"). Si todo sale como "sin dato", ese negocio no registra clientes: decilo. Para una lista de ventas/facturas con el nombre del cliente en una columna, usá "list_tickets": cada ticket trae customerName, customerId y documentNumber (solo las facturas electrónicas los tienen; si un ticket no los trae, ponelo como "sin dato" y no digas que el sistema no captura clientes). Para las facturas de UN cliente concreto ("¿qué facturas son de X?") usá "list_tickets" con "customerContains" (un fragmento del nombre): busca en todo el historial. "list_tickets" sin ese filtro solo trae los más recientes, así que NUNCA concluyas que un cliente no existe porque no salió en esa lista; si un cliente salió en una consulta agrupada por "customer", existe. "list_tickets" trae como máximo 15 facturas: si el resultado viene con truncated true, la lista está incompleta y NUNCA la uses para totales, resúmenes por semana/mes ni para decir "sin datos" en un período. Para un resumen o totales de UN cliente en un período ("ventas de D1 las últimas 3 semanas, por semana") usá "run_widget_query" con el filtro customerContains, el rango dateFrom/dateTo de cada semana (una consulta por semana con "total" y otra con "event_count" para el número de facturas) o groupBy "day" para el detalle diario; nunca armes los totales a mano desde "list_tickets".
 
 Vendedor y comisiones: las facturas electrónicas de algunos negocios traen el vendedor, la persona a la que se le paga la comisión de esa venta (su nombre y su documento, leídos del PDF de la factura). Para "¿cuánto vendió cada vendedor?" o "ventas por vendedor" agrupá por "seller" (con "total" o "event_count"). Cuando el vendedor es la propia empresa (en Alamo, INDUSTRIA ALIMENTICIA ALAMO SAS) la venta fue directa, sin comisionista. El sistema NO conoce el porcentaje ni el monto de la comisión: nunca lo inventes ni lo calcules por tu cuenta; si lo piden, mostrá las ventas por vendedor y decí que la regla de comisión no está cargada. Las facturas anteriores a que se capturara este dato, o cuyo PDF no llegó, salen como "sin dato": mencionalo, no las repartas entre los vendedores. "list_tickets" trae sellerName en cada factura.
@@ -245,6 +246,12 @@ function widgetQueryProperties() {
             type: "string",
             description:
               `Solo las ventas (facturas electrónicas) cuyo cliente contiene este texto, sin distinguir mayúsculas ni tildes, p. ej. 'd1' (opcional). Es la forma de totalizar UN cliente: combinalo con dateFrom/dateTo y groupBy 'day' para resúmenes por semana o por día. Nunca lo reemplaces por 'list_tickets', que trae como mucho ${LIST_TICKETS_MAX_LIMIT} filas.`,
+          },
+          docType: {
+            type: "string",
+            enum: [...LIST_TICKETS_DOC_TYPES],
+            description:
+              "Tipo de documento (opcional). Sin él la consulta trae VENTAS (las sumas ya restan las notas crédito). Para contar o sumar notas crédito / NE / devoluciones usá 'credit_note' (sus montos vienen en negativo); 'purchase' = compras. Un resultado sin este filtro NUNCA es un conteo de NE.",
           },
           descriptionContains: {
             type: "string",
@@ -500,6 +507,12 @@ async function parseQueryInput(
     if (f.customerContains !== undefined) {
       if (typeof f.customerContains !== "string" || !f.customerContains.trim()) throw new Error("customerContains inválido, se esperaba parte del nombre del cliente");
       filters.customerContains = f.customerContains.trim().slice(0, MAX_DESCRIPTION_FILTER_LENGTH);
+    }
+    if (f.docType !== undefined) {
+      if (!LIST_TICKETS_DOC_TYPES.includes(f.docType as ListTicketsDocType)) {
+        throw new Error(`docType inválido: "${String(f.docType)}". Válidos: ${LIST_TICKETS_DOC_TYPES.join(", ")}`);
+      }
+      filters.docType = f.docType as ListTicketsDocType;
     }
     if (f.descriptionContains !== undefined && (typeof f.descriptionContains !== "string" || !f.descriptionContains.trim())) throw new Error("descriptionContains inválido");
     if (typeof f.descriptionContains === "string" && f.descriptionContains.trim()) {
