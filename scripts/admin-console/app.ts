@@ -57,20 +57,72 @@ export function createApp(data: AdminData, port: number, htmlPath: string) {
         if (!(req.headers["content-type"] ?? "").startsWith("application/json")) throw new AdminError(415, "se espera application/json");
       }
 
-      const path = new URL(req.url ?? "/", `http://${host}`).pathname;
+      const url = new URL(req.url ?? "/", `http://${host}`);
+      const path = url.pathname;
 
       if (method === "GET" && path === "/") {
         return send(res, 200, readFileSync(htmlPath, "utf8"), "text/html; charset=utf-8");
       }
       if (method === "GET" && path === "/api/catalog") return send(res, 200, { catalog: data.catalog });
+      if (method === "GET" && path === "/api/whoami") {
+        const operator = data.whoami();
+        if (!operator) throw new AdminError(503, "la consola arrancó sin identidad AWS");
+        return send(res, 200, operator);
+      }
+      if (method === "GET" && path === "/api/overview") return send(res, 200, await data.tenantOverview());
       if (method === "GET" && path === "/api/tenants") return send(res, 200, { tenants: await data.listTenants() });
+
+      const tenant = /^\/api\/tenants\/([^/]+)$/.exec(path);
+      if (tenant && method === "GET") {
+        const [, tenantId] = tenant;
+        assertId(tenantId);
+        return send(res, 200, { tenant: await data.tenantDetail(tenantId) });
+      }
 
       const agents = /^\/api\/tenants\/([^/]+)\/agents$/.exec(path);
       if (agents && method === "GET") {
         const [, tenantId] = agents;
         assertId(tenantId);
-        const listed = await data.listAgents(tenantId);
+        const listed = await data.listAgents(tenantId, await data.loadOtaGlobal());
         return send(res, 200, { agents: listed, versionCounts: data.versionCounts(listed) });
+      }
+
+      const readings = /^\/api\/tenants\/([^/]+)\/readings$/.exec(path);
+      if (readings && method === "GET") {
+        const [, tenantId] = readings;
+        assertId(tenantId);
+        const status = url.searchParams.get("status") ?? undefined;
+        const limitParam = url.searchParams.get("limit");
+        const limit = limitParam === null ? undefined : Number(limitParam);
+        return send(res, 200, await data.listReadings(tenantId, { status, limit }));
+      }
+
+      const audit = /^\/api\/tenants\/([^/]+)\/audit$/.exec(path);
+      if (audit && method === "GET") {
+        const [, tenantId] = audit;
+        assertId(tenantId);
+        const limitParam = url.searchParams.get("limit");
+        return send(res, 200, { audit: await data.listAudit(tenantId, limitParam === null ? 50 : Number(limitParam)) });
+      }
+
+      const statusChange = /^\/api\/tenants\/([^/]+)\/(block|unblock)$/.exec(path);
+      if (statusChange && method === "POST") {
+        const [, tenantId, action] = statusChange;
+        assertId(tenantId);
+        const body = asObject(await readJson(req));
+        if (body.confirm !== true) throw new AdminError(400, "falta confirmar la acción (confirm: true)");
+        const result = action === "block" ? await data.blockTenant(tenantId, body.reason) : await data.unblockTenant(tenantId, body.reason);
+        return send(res, 200, result);
+      }
+
+      const revoke = /^\/api\/tenants\/([^/]+)\/agents\/([^/]+)\/revoke$/.exec(path);
+      if (revoke && method === "POST") {
+        const [, tenantId, agentId] = revoke;
+        assertId(tenantId);
+        assertId(agentId);
+        const body = asObject(await readJson(req));
+        if (typeof body.typedName !== "string" || !body.typedName.trim()) throw new AdminError(400, "escribe el nombre del agente para confirmar");
+        return send(res, 200, await data.revokeAgent(tenantId, agentId, body.typedName));
       }
 
       const commands = /^\/api\/tenants\/([^/]+)\/agents\/([^/]+)\/commands$/.exec(path);
@@ -87,11 +139,16 @@ export function createApp(data: AdminData, port: number, htmlPath: string) {
 
       throw new AdminError(404, "no encontrado");
     } catch (err) {
-      if (err instanceof AdminError) return send(res, err.status, { error: err.message });
+      if (err instanceof AdminError) return send(res, err.status, { error: err.message, ...(err.details ?? {}) });
       console.error("[admin] error inesperado:", err);
       return send(res, 500, { error: "error interno (ver la consola del servidor)" });
     }
   };
+}
+
+function asObject(body: unknown): Record<string, unknown> {
+  if (!body || typeof body !== "object" || Array.isArray(body)) throw new AdminError(400, "body inválido");
+  return body as Record<string, unknown>;
 }
 
 function assertId(value: string | undefined): asserts value is string {
