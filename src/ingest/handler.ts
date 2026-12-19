@@ -8,7 +8,7 @@ import type { APIGatewayProxyEvent, APIGatewayProxyResult } from "aws-lambda";
 
 import { isCreditNotePdfText } from "../parsing/creditNotePdf.js";
 import { parseInvoicePdfText } from "../parsing/invoicePdf.js";
-import { decodeXmlBytes, readUblIdentity, SALE_TYPE_CODES, ublDedupHash } from "../parsing/ubl.js";
+import { decodeXmlBytes, isSaleDocument, readUblIdentity, ublDedupHash } from "../parsing/ubl.js";
 import { resolveAgentByApiKeyId } from "../shared/agent.js";
 import { ddb, dedupKey, RAW_BUCKET, sellerKey, ticketKey, ticketStatusGsiKey, TICKETS_TABLE } from "../shared/dynamo.js";
 import { getTenant, resolveTenantByApiKeyId } from "../shared/tenant.js";
@@ -307,8 +307,9 @@ export async function handler(event: APIGatewayProxyEvent): Promise<APIGatewayPr
     if ("error" in identity) {
       return { statusCode: 400, body: JSON.stringify({ error: `XML de factura inválido: ${identity.error}` }) };
     }
-    // Una nota crédito corrige una venta: se acepta (el parser la guarda en negativo).
-    if (identity.kind !== "credit_note" && (!identity.typeCode || !SALE_TYPE_CODES.has(identity.typeCode))) {
+    // Una nota crédito de venta corrige una venta: se acepta (el parser la guarda en negativo).
+    // Un documento soporte o su nota de ajuste (tipo 95) es una compra: se ignora.
+    if (!isSaleDocument(identity)) {
       console.log(
         `[ingest] documento ignorado, no es una venta: tenant=${tenantId} port=${validBody.port} ` +
           `documento=${identity.documentNumber} tipo=${identity.typeCode ?? "ausente"}`,

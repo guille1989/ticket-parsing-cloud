@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { decodeXmlBytes, parseUblInvoice, readUblIdentity } from "../../src/parsing/ubl";
+import { decodeXmlBytes, isSaleDocument, parseUblInvoice, readUblIdentity, type UblIdentity } from "../../src/parsing/ubl";
 
 function fixture(name: string): string {
   return decodeXmlBytes(readFileSync(join(process.cwd(), "fixtures", "ubl", name)));
@@ -50,6 +50,16 @@ describe("parseUblInvoice", () => {
     const result = parseUblInvoice(fixture("documento-soporte-DECS1.xml"));
     expect(result.kind).toBe("not-sale");
     if (result.kind === "not-sale") expect(result.reason).toMatch(/documento soporte/);
+  });
+
+  it("no cuenta como nota crédito de venta el ajuste a un documento soporte (DC, tipo 95)", () => {
+    const xml = fixture("nota-ajuste-documento-soporte-DC88.xml");
+    const result = parseUblInvoice(xml);
+    expect(result.kind).toBe("not-sale");
+    if (result.kind === "not-sale") expect(result.reason).toMatch(/documento soporte/);
+    const identity = readUblIdentity(xml);
+    expect(identity).toMatchObject({ documentNumber: "DC88", kind: "credit_note", typeCode: "95" });
+    expect(isSaleDocument(identity as UblIdentity)).toBe(false);
   });
 
   describe("notas crédito", () => {

@@ -19,6 +19,20 @@ import type { ParsedItem, ParsedTicket } from "./types.js";
  */
 export const SALE_TYPE_CODES: ReadonlySet<string> = new Set(["01", "02", "03", "04"]);
 
+/**
+ * `CreditNoteTypeCode` 95 = "nota de ajuste al documento soporte" (prefijo DC en
+ * el ERP de Alamo): corrige una COMPRA, no una venta. Las notas crédito de venta
+ * (NE) llevan 91. Si se contara, restaría de las ventas (DC88 restó 380 M en
+ * noviembre de 2026).
+ */
+export const SUPPORT_ADJUSTMENT_TYPE_CODE = "95";
+
+/** ¿El documento identificado es una venta o una corrección de venta (y no una compra / ajuste de compra)? */
+export function isSaleDocument(identity: Pick<UblIdentity, "kind" | "typeCode">): boolean {
+  if (identity.kind === "credit_note") return identity.typeCode !== SUPPORT_ADJUSTMENT_TYPE_CODE;
+  return identity.typeCode !== undefined && SALE_TYPE_CODES.has(identity.typeCode);
+}
+
 /** Los XML de factura salen en UTC-5 (Colombia) cuando no traen hora. */
 const DEFAULT_OFFSET = "-05:00";
 const TOLERANCE_ABS = 1;
@@ -207,7 +221,11 @@ export function parseUblInvoice(xml: string): UblResult {
   const isCreditNote = root.name === "CreditNote";
   const sign = isCreditNote ? -1 : 1;
 
-  if (!isCreditNote) {
+  if (isCreditNote) {
+    if (textOf(child(root, "CreditNoteTypeCode")) === SUPPORT_ADJUSTMENT_TYPE_CODE) {
+      return { kind: "not-sale", reason: "el documento es un ajuste a un documento soporte (una compra del negocio), no una nota crédito de venta" };
+    }
+  } else {
     const typeCode = textOf(child(root, "InvoiceTypeCode"));
     if (typeCode === "05") {
       return { kind: "not-sale", reason: "el documento es un documento soporte (una compra del negocio), no una venta" };

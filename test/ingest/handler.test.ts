@@ -656,6 +656,17 @@ describe("factura electrónica (rawEncoding ubl)", () => {
     expect(mockS3Send).toHaveBeenCalledTimes(1);
   });
 
+  test("ajuste a un documento soporte (DC, tipo 95): es una compra, se ignora", async () => {
+    mockResolveTenantByApiKeyId.mockResolvedValue(validTenant);
+
+    const result = await handler(eventWith("key1", xmlBody("nota-ajuste-documento-soporte-DC88.xml")));
+
+    expect(result.statusCode).toBe(202);
+    expect(JSON.parse(result.body)).toEqual({ ticketId: VALID_BODY.ticketId, ignored: true });
+    expect(mockS3Send).not.toHaveBeenCalled();
+    expect(mockDdbSend).not.toHaveBeenCalled();
+  });
+
   test("XML que no se puede leer: 400", async () => {
     mockResolveTenantByApiKeyId.mockResolvedValue(validTenant);
     const { rawText: _drop, ...bodyNoText } = VALID_BODY;

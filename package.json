@@ -29,7 +29,8 @@
     "advisor-run": "tsx scripts/advisor-run.ts",
     "set-tenant-timezone": "tsx scripts/set-tenant-timezone.ts",
     "set-tenant-advisor-view": "tsx scripts/set-tenant-advisor-view.ts",
-    "add-tenant-user": "tsx scripts/add-tenant-user.ts"
+    "add-tenant-user": "tsx scripts/add-tenant-user.ts",
+    "cleanup-support-adjustments": "tsx scripts/cleanup-support-adjustments.ts"
   },
   "devDependencies": {
     "@swc/core": "^1.15.0",

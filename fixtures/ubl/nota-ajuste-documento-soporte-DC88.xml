@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CreditNote xmlns="urn:oasis:names:specification:ubl:schema:xsd:CreditNote-2" xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2" xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">
+<cbc:UBLVersionID>UBL 2.1</cbc:UBLVersionID>
+<cbc:ProfileID>DIAN 2.1: Nota de ajuste al documento soporte en adquisiciones efectuadas a sujetos no obligados a expedir factura o documento equivalente</cbc:ProfileID>
+<cbc:ID>DC88</cbc:ID>
+<cbc:IssueDate>2026-11-26</cbc:IssueDate>
+<cbc:IssueTime>11:48:00-05:00</cbc:IssueTime>
+<cbc:CreditNoteTypeCode>95</cbc:CreditNoteTypeCode>
+<cac:DiscrepancyResponse><cbc:ReferenceID>DECS11591</cbc:ReferenceID><cbc:ResponseCode>2</cbc:ResponseCode><cbc:Description>Anulacion de Facturacion Electronica</cbc:Description></cac:DiscrepancyResponse>
+<cac:BillingReference><cac:InvoiceDocumentReference><cbc:ID>DECS11591</cbc:ID><cbc:IssueDate>2026-11-26</cbc:IssueDate></cac:InvoiceDocumentReference></cac:BillingReference>
+<cac:AccountingSupplierParty><cac:Party><cac:PartyTaxScheme><cbc:RegistrationName>PROVEEDOR DE PRUEBA</cbc:RegistrationName><cbc:CompanyID>10000002</cbc:CompanyID></cac:PartyTaxScheme></cac:Party></cac:AccountingSupplierParty>
+<cac:AccountingCustomerParty><cac:Party><cac:PartyTaxScheme><cbc:RegistrationName>INDUSTRIA ALIMENTICIA ALAMO SAS</cbc:RegistrationName><cbc:CompanyID>900528724</cbc:CompanyID></cac:PartyTaxScheme></cac:Party></cac:AccountingCustomerParty>
+<cac:LegalMonetaryTotal><cbc:LineExtensionAmount currencyID="COP">380019582.00</cbc:LineExtensionAmount><cbc:PayableAmount currencyID="COP">380019582.00</cbc:PayableAmount></cac:LegalMonetaryTotal>
+<cac:CreditNoteLine><cbc:ID>1</cbc:ID><cbc:CreditedQuantity unitCode="NIU">1.000</cbc:CreditedQuantity><cbc:LineExtensionAmount currencyID="COP">380019582.00</cbc:LineExtensionAmount>
+<cac:Item><cbc:Description>COMPRA ACTIVO EN TRANSITO</cbc:Description></cac:Item><cac:Price><cbc:PriceAmount currencyID="COP">380019582.00</cbc:PriceAmount></cac:Price></cac:CreditNoteLine>
+</CreditNote>
